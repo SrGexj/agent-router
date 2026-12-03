@@ -43,7 +43,7 @@ export async function runTask({ task, mode, model, effort = null, agents = null,
   const quota = mode === "orquestado" ? await store.latestQuota(profile) : null;
   // Cuota conocida al empezar (cualquier modo): referencia para medir cuánto gasta el run.
   const startQuota = quotaSnapshot(mode === "orquestado" ? quota : await store.latestQuota(profile));
-  const systemPrompt = mode === "orquestado" ? buildOrchestratorPrompt({ agents, quota, now: now(), browser }) : null;
+  const systemPrompt = mode === "orquestado" ? buildOrchestratorPrompt({ agents, quota, now: now(), browser, blockedAgents: config.blockedAgents }) : null;
   const args = buildClaudeArgs({ mode, model, systemPrompt, agents, config, effort });
 
   const writes = [];

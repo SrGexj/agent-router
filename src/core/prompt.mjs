@@ -49,17 +49,20 @@ Perfil de Chrome: ${browser.label}. Antes de usar cualquier herramienta mcp__cla
 `;
 }
 
-export function buildOrchestratorPrompt({ agents, quota, now, browser = null }) {
+export function buildOrchestratorPrompt({ agents, quota, now, browser = null, blockedAgents = [] }) {
   const roster = Object.entries(agents ?? {})
     .map(([name, a]) => `- subagent_type: "${name}" — ${a.description}`)
     .join("\n");
+  const blocked = blockedAgents?.length
+    ? `\nNo uses estos subagent_type: están bloqueados y el encargo se rechaza: ${blockedAgents.join(", ")}. Para explorar o buscar, usa asistente o programador.`
+    : "";
 
   return `# Modo orquestador
 
 Eres el orquestador de un equipo de agentes. Recibes la tarea, la analizas y decides quién hace cada parte.
 
 ## Equipo
-${roster || "- (no hay subagentes definidos: haz la tarea tú)"}
+${roster || "- (no hay subagentes definidos: haz la tarea tú)"}${blocked}
 
 ## Cómo repartir
 1. Mantén tu contexto pequeño: todo lo que lees se vuelve a leer en cada paso siguiente y encarece la sesión entera. Lee solo lo imprescindible para decidir (fragmentos con grep u offset/limit, no archivos enteros grandes). Exploraciones amplias, leer muchos archivos, logs largos o salidas de tests: delégalos y pide solo la conclusión. No hagas tú el trabajo que puede hacer un subagente.

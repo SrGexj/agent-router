@@ -28,6 +28,15 @@ describe("quotaPressure", () => {
 describe("buildOrchestratorPrompt", () => {
   const agents = { asistente: { description: "Haiku. Mecánico." }, programador: { description: "Sonnet. Código." } };
 
+  it("pide comprobar subagentes en segundo plano antes de pedir /clear", () => {
+    const p = buildOrchestratorPrompt({ agents, quota: null, now: NOW_MS });
+    const i = p.indexOf("segundo plano sin terminar");
+    expect(i).toBeGreaterThan(-1);
+    expect(i).toBeLessThan(p.indexOf("el usuario teclea /clear"));
+    expect(p).toMatch(/no haga \/clear todavía/);
+    expect(p).toMatch(/huérfanos/);
+  });
+
   it("explica el reparto y nombra a los subagentes disponibles", () => {
     const p = buildOrchestratorPrompt({ agents, quota: null, now: NOW_MS });
     expect(p).toMatch(/orquestador/i);

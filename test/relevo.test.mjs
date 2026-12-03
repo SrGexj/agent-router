@@ -11,7 +11,7 @@ import {
   RELEVO_TOKENS_DEFAULT, contextState, contextFromStatusline, contextAdvice, runContext, RELEVO_HELP
 } from "../src/core/compaction.mjs";
 import { reduceRun } from "../src/core/reducer.mjs";
-import { claudeProjectSlug, memoryIndexPath, relevoPath, relevoPrompt, relevoStartupContext, decideRelevo, withRelevoTag } from "../src/core/relevo.mjs";
+import { claudeProjectSlug, memoryIndexPath, relevoPath, relevoPrompt, relevoStartupContext, decideRelevo, withRelevoTag, runningSubagents, subagentsNote } from "../src/core/relevo.mjs";
 import { buildOrchestratorPrompt } from "../src/core/prompt.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -122,6 +122,60 @@ describe("relevo: avisos de compaction.mjs", () => {
   });
 });
 
+describe("subagentes vivos tras /clear", () => {
+  const NOW = 1_800_000_000_000;
+  const CWD = "/p/app";
+  const run = (id, { cwd = CWD, profile = "trabajo", t = NOW - 60_000, tasks = [], ends = [], end = true } = {}) => [
+    { type: "run_start", runId: id, task: "x", cwd, profile, t },
+    ...tasks.flatMap(({ id: taskId, agent = "programador", description, at = t + 1000 }) => [
+      { type: "task_request", agent, description, t: at - 1 },
+      { type: "task_start", taskId, agent, description: "", t: at }
+    ]),
+    ...ends.map((taskId) => ({ type: "task_end", taskId, status: "completed", t: t + 5000 })),
+    ...(end ? [{ type: "run_end", exitCode: 0, status: "cancelled", t: t + 6000 }] : [])
+  ];
+  const live = (runs, extra = {}) => runningSubagents({ runs, cwd: CWD, profile: "trabajo", now: NOW, ...extra });
+
+  it("lista el subagente lanzado y sin fin, aunque el run se cerrara con /clear", () => {
+    expect(live([run("r1", { tasks: [{ id: "a1", description: "migrar tests" }] })])).toEqual([{ taskId: "a1", agent: "programador", description: "migrar tests" }]);
+  });
+
+  it("no lista el que terminó, ni en otro run posterior", () => {
+    const r1 = run("r1", { tasks: [{ id: "a1", description: "uno" }, { id: "a2", description: "dos" }], ends: ["a1"] });
+    const r2 = run("r2", { t: NOW - 30_000, ends: ["a2"] });
+    expect(live([r2, r1])).toEqual([]);
+  });
+
+  it("ignora runs de otro cwd u otro perfil", () => {
+    const tasks = [{ id: "a1", description: "x" }];
+    expect(live([run("r1", { cwd: "/otro", tasks })])).toEqual([]);
+    expect(live([run("r1", { profile: "personal", tasks })])).toEqual([]);
+  });
+
+  it("ignora subagentes sin actividad hace demasiado (red de seguridad)", () => {
+    const viejo = run("r1", { t: NOW - 3 * 3_600_000, tasks: [{ id: "a1", description: "viejo" }] });
+    expect(live([viejo])).toEqual([]);
+  });
+
+  it("subagente reanudado tras su fin vuelve a contar como vivo", () => {
+    const r = run("r1", { tasks: [{ id: "a1", description: "x" }], ends: ["a1"], end: false });
+    r.push({ type: "task_start", taskId: "a1", agent: "programador", description: "", t: NOW - 10_000 });
+    expect(live([r]).map((s) => s.taskId)).toEqual(["a1"]);
+  });
+
+  it("subagentsNote avisa de que siguen en marcha y de no relanzarlos; sin ninguno, null", () => {
+    expect(subagentsNote([])).toBeNull();
+    const n = subagentsNote([{ taskId: "a1", agent: "programador", description: "migrar tests" }]);
+    expect(n).toContain("programador: migrar tests");
+    expect(n).toContain("siguen en marcha; su informe llegará aquí; no los relances");
+  });
+
+  it("relevoStartupContext añade el aviso de subagentes aunque no haya relevo ni memoria", () => {
+    const c = relevoStartupContext({ relevo: null, memory: null, relevoFile: "R.md", subagents: [{ taskId: "a1", agent: "asistente", description: "correr tests" }] });
+    expect(c).toContain("asistente: correr tests");
+  });
+});
+
 describe("relevo: instalación y prompt", () => {
   it("SessionStart corre tras compactar, al arrancar y tras /clear", () => {
     const s = buildCoSettings({ node: "/n", appRoot: "/r" });
@@ -218,6 +272,24 @@ describe.each(PROFILES)("hook de relevo en $alias", ({ id, dir }) => {
     const vacio = join(home, "vacio");
     await mkdir(vacio, { recursive: true });
     expect((await start(source, vacio)).out).toBe("");
+  });
+
+  it("SessionStart clear avisa de subagentes en marcha del run anterior (mismo cwd y perfil); startup no", async () => {
+    const proj = await proyecto({ relevo: "# Relevo" });
+    const t = Date.now() - 60_000;
+    const runs = join(routerHome(), "runs");
+    await mkdir(runs, { recursive: true });
+    const ev = [
+      { type: "run_start", runId: "20990101T000000Z-viejo-1", cwd: proj, profile: id, t },
+      { type: "task_request", agent: "programador", description: "migrar tests", t: t + 1 },
+      { type: "task_start", taskId: "a1", agent: "programador", description: "", t: t + 2 },
+      { type: "run_end", exitCode: 0, status: "cancelled", t: t + 3 }
+    ];
+    await writeFile(join(runs, "20990101T000000Z-viejo-1.jsonl"), ev.map((e) => JSON.stringify(e)).join("\n") + "\n");
+    const o = JSON.parse((await start("clear", proj)).out).hookSpecificOutput;
+    expect(o.additionalContext).toContain("programador: migrar tests");
+    expect(o.additionalContext).toContain("no los relances");
+    expect(JSON.parse((await start("startup", proj)).out).hookSpecificOutput.additionalContext).not.toContain("no los relances");
   });
 
   it("SessionStart 'resume' no inyecta nada", async () => {

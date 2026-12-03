@@ -20,7 +20,7 @@ import { blockEvent, decideBlock, denyOutput } from "../src/core/block-agents.mj
 import { createLayaClassifier } from "../src/core/classifier.mjs";
 import { routeAgent } from "../src/core/laya-routing.mjs";
 import { collectPending, formatPending } from "../src/core/pending.mjs";
-import { decideRelevo, memoryIndexPath, relevoPath, relevoStartupContext } from "../src/core/relevo.mjs";
+import { decideRelevo, memoryIndexPath, relevoPath, relevoStartupContext, runningSubagents, SUBAGENT_MAX_AGE_MS } from "../src/core/relevo.mjs";
 import { DIRECT_EDIT_WARNING, isDirectEdit } from "../src/core/delegar.mjs";
 import { launchTelemetryFlush } from "../src/core/telemetry-flush.mjs";
 
@@ -137,12 +137,28 @@ async function onSessionStartCompact(payload, now) {
 
 const additionalContext = (hookEventName, text) => process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName, additionalContext: text } }));
 
+// Subagentes aún vivos del mismo cwd y perfil: lee los runs recientes (más nuevo primero) hasta salir de la ventana.
+async function recentRunningSubagents(store, cwd, now) {
+  const runs = [];
+  for (const id of (await store.listRunIds()).slice(0, 60)) {
+    const evs = await store.readRun(id);
+    const start = evs.find((e) => e.type === "run_start");
+    if (start && now - start.t > SUBAGENT_MAX_AGE_MS) break;
+    runs.push(evs);
+  }
+  return runningSubagents({ runs, cwd, profile: config.profile, now });
+}
+
 // SessionStart (source "clear" o "startup"): inyecta <cwd>/RELEVO.md (si existe) y el MEMORY.md de la memoria del proyecto.
 // El hook no borra RELEVO.md: la sesión lo vuelca a memoria y lo borra ella.
-async function onSessionClearOrStartup(payload) {
+async function onSessionClearOrStartup(payload, store, now) {
   const read = async (f) => { try { return await readFile(f, "utf8"); } catch { return null; } };
   const relevoFile = relevoPath({ cwd: payload.cwd });
-  const text = relevoStartupContext({ relevo: await read(relevoFile), memory: await read(memoryIndexPath({ claudeDir: config.claudeDir, cwd: payload.cwd })), relevoFile });
+  let subagents = [];
+  if (payload.source === "clear") {
+    try { subagents = await recentRunningSubagents(store, payload.cwd, now); } catch { /* accesorio: sin la lista, se inyecta lo demás */ }
+  }
+  const text = relevoStartupContext({ subagents, relevo: await read(relevoFile), memory: await read(memoryIndexPath({ claudeDir: config.claudeDir, cwd: payload.cwd })), relevoFile });
   if (text) additionalContext("SessionStart", text);
 }
 
@@ -185,7 +201,7 @@ try {
       try { await onCompactStats(payload, session, store); } catch { /* el coste es accesorio: nunca impide inyectar pendientes */ }
       await onSessionStartCompact(payload, Date.now());
     }
-    if (payload.source === "clear" || payload.source === "startup") await onSessionClearOrStartup(payload);
+    if (payload.source === "clear" || payload.source === "startup") await onSessionClearOrStartup(payload, store, Date.now());
     if (payload.source === "startup") {
       // El primer mensaje aún no tiene assistant en el transcript: el modelo de SessionStart (opcional) cubre ese hueco.
       if (typeof payload.model === "string" && payload.model) {

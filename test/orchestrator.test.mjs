@@ -28,13 +28,13 @@ describe("quotaPressure", () => {
 describe("buildOrchestratorPrompt", () => {
   const agents = { asistente: { description: "Haiku. Mecánico." }, programador: { description: "Sonnet. Código." } };
 
-  it("pide comprobar subagentes en segundo plano antes de pedir /clear", () => {
+  it("explica que /clear no para los subagentes y que la sesión nueva espera sus informes", () => {
     const p = buildOrchestratorPrompt({ agents, quota: null, now: NOW_MS });
-    const i = p.indexOf("segundo plano sin terminar");
-    expect(i).toBeGreaterThan(-1);
-    expect(i).toBeLessThan(p.indexOf("el usuario teclea /clear"));
-    expect(p).toMatch(/no haga \/clear todavía/);
-    expect(p).toMatch(/huérfanos/);
+    expect(p).toMatch(/apunta los subagentes que siguen en marcha/);
+    expect(p).toMatch(/\/clear no los para y su informe llegará a la sesión nueva/);
+    expect(p).toMatch(/espera sus informes; no los relances ni preguntes por relanzarlos/);
+    expect(p).not.toMatch(/huérfanos/);
+    expect(p).not.toMatch(/no haga \/clear todavía/);
   });
 
   it("explica el reparto y nombra a los subagentes disponibles", () => {

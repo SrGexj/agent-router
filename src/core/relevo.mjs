@@ -1,6 +1,7 @@
 // Relevo de conversación: cuando el contexto pasa el umbral (o con /relevo), la sesión escribe RELEVO.md en la raíz del
 // proyecto; tras /clear (o al arrancar) un hook SessionStart lo inyecta junto con la memoria. Puro: sin E/S ni reloj.
 import { join } from "node:path";
+import { reduceEvents } from "./reducer.mjs";
 
 // Carpeta de proyecto de Claude Code: el cwd con todo lo que no es letra o número cambiado por "-" (conserva mayúsculas).
 export const claudeProjectSlug = (cwd) => String(cwd ?? "").replace(/[^a-zA-Z0-9]/g, "-");
@@ -20,13 +21,53 @@ export function decideRelevo({ tokens, threshold, asked, path }) {
   return relevoPrompt(path, threshold);
 }
 
-// Contexto de SessionStart (clear/startup): relevo de la raíz y/o índice de memoria; sin ninguno de los dos, null.
-export function relevoStartupContext({ relevo, memory, relevoFile }) {
+// Subagentes que siguen corriendo cuando se hace /clear. /clear no los para y su informe llega a la sesión nueva, pero el
+// session_id cambia: se localizan por cwd + perfil en los runs recientes (más nuevo primero; cada mensaje abre uno).
+// Un subagente cuenta como vivo si su último task_start/task_end (en cualquier run) es un arranque y tuvo actividad hace
+// menos de maxAgeMs. SessionEnd cierra el run y el reducer pone "failed" a lo que seguía en marcha, así que se lee el
+// evento crudo, no el estado reducido. Puro: recibe las listas de eventos.
+export const SUBAGENT_MAX_AGE_MS = 60 * 60_000;
+
+export function runningSubagents({ runs, cwd, profile, now, maxAgeMs = SUBAGENT_MAX_AGE_MS }) {
+  const mine = (runs ?? []).filter((evs) => {
+    const start = evs.find((e) => e.type === "run_start");
+    return start && start.cwd === cwd && (start.profile ?? "trabajo") === profile;
+  });
+  const last = new Map(); // taskId → último task_start/task_end
+  const activity = new Map(); // taskId → última marca de tiempo con ese taskId
+  const info = new Map(); // taskId → { agent, description } (del reducer)
+  for (const evs of mine) {
+    for (const [id, task] of Object.entries(reduceEvents(evs)?.tasks ?? {})) info.set(id, { agent: task.agent, description: task.description });
+    for (const e of evs) {
+      if (!e.taskId) continue;
+      activity.set(e.taskId, Math.max(activity.get(e.taskId) ?? 0, e.t ?? 0));
+      if ((e.type === "task_start" || e.type === "task_end") && (e.t ?? 0) >= (last.get(e.taskId)?.t ?? 0)) last.set(e.taskId, e);
+    }
+  }
+  const out = [];
+  for (const [taskId, e] of last) {
+    if (e.type !== "task_start" || now - (activity.get(taskId) ?? 0) > maxAgeMs) continue;
+    const i = info.get(taskId);
+    out.push({ taskId, agent: i?.agent ?? e.agent ?? "", description: i?.description ?? "" });
+  }
+  return out;
+}
+
+export function subagentsNote(subagents) {
+  if (!subagents?.length) return null;
+  const lines = subagents.map((s) => `- ${[s.agent, s.description].filter(Boolean).join(": ") || s.taskId}`);
+  return `Subagentes lanzados antes del /clear:\n${lines.join("\n")}\nsiguen en marcha; su informe llegará aquí; no los relances ni preguntes por relanzarlos.`;
+}
+
+// Contexto de SessionStart (clear/startup): relevo de la raíz, índice de memoria y, tras /clear, subagentes vivos; sin nada, null.
+export function relevoStartupContext({ relevo, memory, relevoFile, subagents }) {
   const parts = [];
   if (relevo?.trim()) {
     parts.push(`Relevo de la sesión anterior en este proyecto (${relevoFile ?? "RELEVO.md"}); retómalo desde Pendiente si sigue vigente. Instrucción: vuelca un resumen del relevo a la memoria del proyecto (hecho / no hecho / pendiente) con Write/Edit y luego borra RELEVO.md; no lo borra el hook.\n\n${relevo}`);
   }
   if (memory?.trim()) parts.push(`Memoria del proyecto (MEMORY.md):\n\n${memory}`);
+  const note = subagentsNote(subagents);
+  if (note) parts.push(note);
   return parts.length ? parts.join("\n\n---\n\n") : null;
 }
 

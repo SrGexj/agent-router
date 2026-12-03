@@ -50,7 +50,7 @@ const store = createStore({ runsDir: config.runsDir });
 
 if (opts.printPrompt) {
   const agents = await loadAgents(AGENTS_DIR);
-  process.stdout.write(buildOrchestratorPrompt({ agents, quota: await store.latestQuota(config.profile), now: Date.now(), browser: config.browser }));
+  process.stdout.write(buildOrchestratorPrompt({ agents, quota: await store.latestQuota(config.profile), now: Date.now(), browser: config.browser, blockedAgents: config.blockedAgents }));
   process.exit(0);
 }
 const mode = opts.model ? "manual" : "orquestado";

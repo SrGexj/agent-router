@@ -84,6 +84,16 @@ describe("buildOrchestratorPrompt", () => {
     expect(p).toMatch(/asistente/);
   });
 
+  it("con blockedAgents lista los subagent_type bloqueados; con [] no hay línea", () => {
+    const p = buildOrchestratorPrompt({ agents, quota: null, now: NOW_MS, blockedAgents: ["Explore", "Plan"] });
+    expect(p).toContain("No uses estos subagent_type: están bloqueados y el encargo se rechaza: Explore, Plan.");
+    expect(p).toContain("usa asistente o programador");
+    expect(p.indexOf("No uses estos subagent_type")).toBeLessThan(p.indexOf("## Cómo repartir"));
+    const sin = buildOrchestratorPrompt({ agents, quota: null, now: NOW_MS, blockedAgents: [] });
+    expect(sin).not.toContain("No uses estos subagent_type");
+    expect(buildOrchestratorPrompt({ agents, quota: null, now: NOW_MS })).toBe(sin);
+  });
+
   it("refleja el reparto Opus/Sonnet/Haiku y la excepción de una línea", () => {
     const p = buildOrchestratorPrompt({ agents, quota: null, now: NOW_MS });
     expect(p).toMatch(/asistente \(Haiku\).*web.*navegador/s);

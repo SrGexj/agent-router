@@ -3,7 +3,8 @@ import { fmtClock, fmtCost, fmtCostFine, fmtDuration, fmtTokens, fmtModel, fmtTo
 import { truncate } from "./packets.js";
 import WindowLine from "./WindowLine.jsx";
 import { useProfileLabel } from "./profiles.js";
-import { windowLine, savingsLines, shadowLines, quotaBadge } from "./compact.js";
+import { windowLine, savingsLines, shadowLines, quotaBadge, SAVINGS_LABEL, SAVINGS_HELP } from "./compact.js";
+import { showUsd } from "./flags.js";
 import { isStale } from "../../src/core/view.mjs";
 import { runContext, runBusy, contextAdvice, CONTEXT_HELP, RELEVO_HELP } from "../../src/core/compaction.mjs";
 import { runTitle, promptParts, costBreakdown, shadowVerdict, trainingLabel, taskRows, isWaiting, groupRuns, filterRuns, filterTasks, classifierName } from "../../src/core/details.mjs";
@@ -19,7 +20,7 @@ function SavingsBlock({ savings }) {
   if (!s) return null;
   return (
     <div className="savings">
-      <div className="qrow" title={s.title}><span>Ahorro vs solo Opus</span><b>{s.pct}</b></div>
+      <div className="qrow" title={s.title}><span>{s.label}</span><b>{s.pct}</b></div>
       <div className="qmeta" title={s.title}>{s.detail}</div>
     </div>
   );
@@ -97,12 +98,15 @@ const RUN_TEXT = { running: "en curso", completed: "completada", failed: "falló
 const WAIT_TEXT = { question: "espera respuesta", permission: "permiso", plan: "plan" };
 export const waitText = (run) => WAIT_TEXT[run.waiting?.kind] ?? "espera respuesta";
 
-// "~" marca el coste estimado a partir de los tokens; sin él, es el que informó Claude.
+// Tokens fresh; con ROUTER_SHOW_USD=1 también el coste ("~" = estimado a partir de los tokens; sin él, el que informó Claude).
 function costMeta(r) {
   const b = costBreakdown(r);
   if (!b.hasData) return null;
   const est = r.usage?.costUsd == null || b.tokens > 0 ? "~" : "";
-  return `${est}${fmtCost(b.total)}${b.tokens ? ` · ${fmtTokens(b.tokens)} tok` : ""}`;
+  const parts = [];
+  if (b.tokens) parts.push(`${fmtTokens(b.tokens)} tok`);
+  if (showUsd()) parts.push(`${est}${fmtCost(b.total)}`);
+  return parts.join(" · ") || null;
 }
 
 function RunItem({ r, selectedId, onSelect, now }) {
@@ -313,47 +317,54 @@ function Shadow({ run }) {
             {v.reason && <p className="sreason">{v.reason}</p>}
             <p className="sreason">
               {run.shadow.latencyMs != null ? `Latencia ${(run.shadow.latencyMs / 1000).toFixed(1).replace(".", ",")} s` : ""}
-              {run.shadow.costUsd != null ? ` · coste de la llamada ${fmtCostFine(run.shadow.costUsd)}` : ""}
+              {run.shadow.costUsd != null && showUsd() ? ` · coste de la llamada ${fmtCostFine(run.shadow.costUsd)}` : ""}
             </p>
-            {v.hypotheticalUsd != null && v.savingsUsd != null && (
+            {showUsd() && v.hypotheticalUsd != null && v.savingsUsd != null && (
               <p className="sline">
                 Si se le hubiera hecho caso: ~{fmtCostFine(v.hypotheticalUsd)} ({v.savingsUsd >= 0 ? "ahorro" : "sobrecoste"} {fmtCostFine(Math.abs(v.savingsUsd))}) · estimación
               </p>
             )}
-            {v.hypotheticalUsd != null && <p className="note shnote">Estimación gruesa: supone los mismos tokens con el modelo elegido; uno más pequeño podría gastar otros o fallar.</p>}
+            {showUsd() && v.hypotheticalUsd != null && <p className="note shnote">Estimación gruesa: supone los mismos tokens con el modelo elegido; uno más pequeño podría gastar otros o fallar.</p>}
           </div>
         )}
     </div>
   );
 }
 
+// Tokens fresh por rol (barras ordenadas y escaladas por tokens); el $ solo con ROUTER_SHOW_USD=1. La lectura de caché va aparte.
 function Spend({ b, run }) {
-  const roles = ROLES.filter(([k]) => !["consultor", "propio"].includes(k) || b[k].tokens > 0);
-  const max = Math.max(...roles.map(([k]) => b[k].costUsd), 0.000001);
+  const usd = showUsd();
+  const roles = ROLES.filter(([k]) => !["consultor", "propio"].includes(k) || b[k].tokens > 0).sort((x, y) => b[y[0]].tokens - b[x[0]].tokens);
+  const max = Math.max(...roles.map(([k]) => b[k].tokens), 1);
   return (
     <div className="dspend">
       {roles.map(([k, name]) => (
         <div key={k} className="srow" title={fmtTokenTypes(b[k].tokenTypes)}>
           <span className="sname">{k === "orchestrator" && orchestratorName(run) !== "Orquestador" ? `Orquestador (${orchestratorName(run)})` : name}</span>
-          <span className="sbar"><span style={{ transform: `scaleX(${b[k].costUsd / max})` }} /></span>
-          <b>{fmtCost(b[k].costUsd)}</b>
-          <span className="stok">{fmtTokens(b[k].tokens)} tok</span>
+          <span className="sbar"><span style={{ transform: `scaleX(${b[k].tokens / max})` }} /></span>
+          <b>{fmtTokens(b[k].tokens)} tok</b>
+          {usd && <span className="stok">{fmtCost(b[k].costUsd)}</span>}
         </div>
       ))}
       <div className="srow total" title={fmtTokenTypes(b.tokenTypes)}>
         <span className="sname">Total</span><span />
-        <b>{fmtCost(b.total)}</b>
-        <span className="stok">{fmtTokens(b.tokens)} tok</span>
+        <b>{fmtTokens(b.tokens)} tok</b>
+        {usd && <span className="stok">{fmtCost(b.total)}</span>}
       </div>
       <details className="stypes">
         <summary>Tokens por tipo</summary>
         <p>{fmtTokenTypes(b.tokenTypes)}</p>
       </details>
-      {b.savingsUsd != null && (
-        <p className="ssave">Si todo fuera Opus: {fmtCost(b.opusEquivalentUsd)} · ahorro {Math.round(b.savingsPct)} %</p>
+      {b.savingsPct != null && (
+        <p className="ssave" title={SAVINGS_HELP}>
+          {SAVINGS_LABEL}: ≈ {Math.round(b.savingsPct)} % (estimada)
+          {usd && b.opusEquivalentUsd != null ? ` · todo Opus: ${fmtCost(b.opusEquivalentUsd)}` : ""}
+          {b.savingsExcluded.length > 0 ? ` · excluye modelos sin precio: ${b.savingsExcluded.join(", ")}` : ""}
+        </p>
       )}
       <p className="note">
-        Estimado con precios de API{b.complete ? "" : " · parcial: faltan datos de uso"}. Con suscripción no pagas por token: es el equivalente en API.
+        Tokens fresh = entrada + salida + caché escrita; la caché leída va aparte{b.complete ? "" : " · parcial: faltan datos de uso"}.
+        {usd ? " Importes estimados con precios de API: con suscripción no pagas por token, es el equivalente en API." : ""}
       </p>
     </div>
   );
@@ -384,15 +395,15 @@ function Context({ run, b, now }) {
         <div className="dspend">
           <div className="srow total">
             <span className="sname">{c.count} {c.count === 1 ? "compactación" : "compactaciones"} ({c.auto} auto · {c.manual} manual)</span><span />
-            <b>{fmtCost(c.costUsd)}</b>
-            <span className="stok">{fmtTokens(c.tokens)} tok</span>
+            <b>{fmtTokens(c.tokens)} tok</b>
+            {showUsd() && <span className="stok">{fmtCost(c.costUsd)}</span>}
           </div>
           {c.pct != null && <p className="note">Suponen un {c.pct < 10 ? c.pct.toFixed(1).replace(".", ",") : Math.round(c.pct)} % del gasto total de la sesión (resto + compactaciones){c.partial ? " · parcial: algún modelo sin precio" : ""}.</p>}
           <ul className="asked">
             {c.items.map((i) => (
               <li key={i.id ?? i.t}>
                 <span className="aq">{i.trigger === "manual" ? "Manual" : "Auto"} · {fmtTokens(i.preTokens)} → {fmtTokens(i.postTokens)} tok{i.durationMs != null ? ` · ${fmtDuration(i.durationMs)}` : ""}</span>
-                <span className="aa">{i.costUsd != null ? fmtCostFine(i.costUsd) : "sin precio"} · {fmtTokens(i.tokens)} tok</span>
+                <span className="aa">{fmtTokens(i.tokens)} tok{showUsd() ? ` · ${i.costUsd != null ? fmtCostFine(i.costUsd) : "sin precio"}` : ""}</span>
               </li>
             ))}
           </ul>
@@ -436,8 +447,8 @@ function Tasks({ rows, run }) {
                         <span className="tmeta">
                           {TASK_TEXT[t.status] ?? t.status} · {t.agent} · {fmtModel(t.model)}
                           {t.durationMs != null ? ` · ${fmtDuration(t.durationMs)}` : ""}
-                          {t.costUsd != null ? ` · ${fmtCost(t.costUsd)}` : ""}
                           {t.tokens ? ` · ${fmtTokens(t.tokens)} tok` : ""}
+                          {t.costUsd != null && showUsd() ? ` · ${fmtCost(t.costUsd)}` : ""}
                         </span>
                       </span>
                     </summary>

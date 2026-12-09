@@ -4,6 +4,7 @@ import { isStale } from "./view.mjs";
 import { esRunAvisoDelSistema } from "./avisos.mjs";
 import { summarizeCompactions } from "./compaction.mjs";
 import { OPUS_REFERENCE, costOf, emptyUsage, addUsage, totalTokens, modelFamily } from "./pricing.mjs";
+import { freshTokens } from "./usage.mjs";
 
 const PASTED = /<pasted_content\b[^>]*>([\s\S]*?)(?:<\/pasted_content>|$)/g;
 const oneLine = (s) => s.replace(/\s+/g, " ").trim();
@@ -46,13 +47,15 @@ function addTypes(acc, u) {
   };
 }
 
-// Coste y tokens de un { [modelo]: usage }.
+// Coste y tokens de un { [modelo]: usage }. tokens = fresh (sin cacheRead); la lectura de caché va en types.
 function priceUsage(byModel) {
-  const out = { costUsd: 0, tokens: 0, models: [], types: emptyTypes() };
+  const out = { costUsd: 0, tokens: 0, models: [], unpriced: [], types: emptyTypes() };
   for (const [model, raw] of Object.entries(byModel ?? {})) {
     const u = addUsage(emptyUsage(), raw);
-    out.costUsd += costOf(model, u) ?? 0;
-    out.tokens += totalTokens(u);
+    const c = costOf(model, u);
+    if (c == null) out.unpriced.push(model);
+    out.costUsd += c ?? 0;
+    out.tokens += freshTokens(u);
     out.types = addTypes(out.types, u);
     out.models.push(model);
   }
@@ -79,6 +82,7 @@ export function costBreakdown(run) {
   add("orchestrator", orch);
 
   let opusTasksUsd = 0;
+  const excluded = new Set(); // modelos sin precio: no entran en el equivalente Opus (inflarían el %)
   let workerData = false;
   let complete = true;
   const finished = run != null && run.status !== "running";
@@ -88,7 +92,11 @@ export function costBreakdown(run) {
       workerData = true;
       const p = priceUsage(t.usage);
       add(roleOf(t), p);
-      for (const raw of Object.values(t.usage)) opusTasksUsd += costOf(OPUS_REFERENCE, addUsage(emptyUsage(), raw)) ?? 0;
+      for (const [model, raw] of Object.entries(t.usage)) {
+        const u = addUsage(emptyUsage(), raw);
+        if (costOf(model, u) == null) excluded.add(model);
+        else opusTasksUsd += costOf(OPUS_REFERENCE, u) ?? 0;
+      }
     } else if (t.status !== "running") {
       complete = false;
     }
@@ -109,10 +117,11 @@ export function costBreakdown(run) {
 
   const opusEquivalentUsd = workerData ? opusTasksUsd + orch.costUsd : null;
   const savingsUsd = opusEquivalentUsd == null ? null : opusEquivalentUsd - total;
+  for (const m of orch.unpriced) excluded.add(m);
   return {
     ...roles, total, tokens: sum("tokens"), tokenTypes,
     hasData: hasData || reported != null,
-    opusEquivalentUsd, savingsUsd, savingsPct: savingsUsd == null ? null : pct(savingsUsd, opusEquivalentUsd),
+    opusEquivalentUsd, savingsUsd, savingsPct: savingsUsd == null ? null : pct(savingsUsd, opusEquivalentUsd), savingsExcluded: [...excluded],
     complete,
     // Aparte del resto: la llamada del resumen no está en el transcript, así que no suma a total ni a los roles.
     compactions: summarizeCompactions(run?.compactStats, total)
@@ -135,7 +144,7 @@ export function runTotals(run, now) {
 }
 
 export function aggregateSavings(runs) {
-  const acc = { runs: 0, total: 0, tokens: 0, tokenTypes: emptyTypes(), opusEquivalentUsd: 0, savingsUsd: 0, savingsPct: null };
+  const acc = { runs: 0, total: 0, tokens: 0, tokenTypes: emptyTypes(), opusEquivalentUsd: 0, savingsUsd: 0, savingsPct: null, excluded: [] };
   for (const run of runs ?? []) {
     const b = costBreakdown(run);
     if (b.savingsUsd == null) continue;
@@ -144,6 +153,7 @@ export function aggregateSavings(runs) {
     acc.tokens += b.tokens;
     acc.opusEquivalentUsd += b.opusEquivalentUsd;
     acc.savingsUsd += b.savingsUsd;
+    for (const m of b.savingsExcluded) if (!acc.excluded.includes(m)) acc.excluded.push(m);
     for (const k of Object.keys(acc.tokenTypes)) acc.tokenTypes[k] += b.tokenTypes[k];
   }
   acc.savingsPct = pct(acc.savingsUsd, acc.opusEquivalentUsd);
@@ -178,15 +188,11 @@ export function spendByFamily(run) {
   return out;
 }
 
-// Reparto del gasto real (orquestador incluido) para la barra de la escena. null sin datos de uso.
+// Reparto del uso real (orquestador incluido) para la barra de la escena, en tokens fresh (no en dólares).
+// null sin datos de uso. Es el mismo reparto que tokenShare, en forma corta.
 export function spendShare(run) {
-  const b = costBreakdown(run);
-  const parts = spendByFamily(run);
-  const sum = parts.opus + parts.sonnet + parts.haiku;
-  if (!b.hasData || sum <= 0) return null;
-  const sonnet = Math.round((parts.sonnet / sum) * 100);
-  const haiku = Math.round((parts.haiku / sum) * 100);
-  return { opus: Math.max(0, 100 - sonnet - haiku), sonnet, haiku };
+  const s = tokenShare(run);
+  return s ? { opus: s.opus, sonnet: s.sonnet, haiku: s.haiku } : null;
 }
 
 // Tokens por FAMILIA DE MODELO REAL (orquestador + encargos). total = input + output + cacheRead + cacheWrite (5m+1h);
@@ -200,23 +206,24 @@ export function tokensByFamily(run) {
       const fam = out[modelFamily(model)];
       if (!fam) continue; // familia desconocida: no entra en el reparto
       fam.total += totalTokens(u);
-      fam.fresh += u.input + u.output + u.cacheWrite5m + u.cacheWrite1h;
+      fam.fresh += freshTokens(u);
     }
   }
   return out;
 }
 
-// Reparto del uso en tokens para la barra de la escena (% + absolutos). null sin tokens.
+// Reparto del uso en tokens FRESH para la barra de la escena (% + absolutos). null sin tokens.
+// total = con lectura de caché, solo para el desglose por tipo.
 export function tokenShare(run) {
   const f = tokensByFamily(run);
-  const sum = f.opus.total + f.sonnet.total + f.haiku.total;
+  const sum = f.opus.fresh + f.sonnet.fresh + f.haiku.fresh;
   if (sum <= 0) return null;
-  const sonnet = Math.round((f.sonnet.total / sum) * 100);
-  const haiku = Math.round((f.haiku.total / sum) * 100);
+  const sonnet = Math.round((f.sonnet.fresh / sum) * 100);
+  const haiku = Math.round((f.haiku.fresh / sum) * 100);
   return {
     opus: Math.max(0, 100 - sonnet - haiku), sonnet, haiku,
-    tokens: { opus: f.opus.total, sonnet: f.sonnet.total, haiku: f.haiku.total },
-    fresh: { opus: f.opus.fresh, sonnet: f.sonnet.fresh, haiku: f.haiku.fresh }
+    fresh: { opus: f.opus.fresh, sonnet: f.sonnet.fresh, haiku: f.haiku.fresh },
+    total: { opus: f.opus.total, sonnet: f.sonnet.total, haiku: f.haiku.total }
   };
 }
 

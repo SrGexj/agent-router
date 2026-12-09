@@ -74,6 +74,20 @@ describe("analyzeRun", () => {
     expect(r.profile).toBe("trabajo");
   });
 
+  it("tokens fresh (sin cacheRead) y ponderados, junto al total; subagentes con usage normalizado o crudo", () => {
+    const ev = run({ start: snap(0.1, 0.5), end: snap(0.13, 0.51), tasks: 1, tokens: 1000 });
+    const opus = { "claude-opus-5-5": { input: 100, output: 50, cacheRead: 9000, cacheWrite5m: 40, cacheWrite1h: 10 } };
+    const rawSonnet = { "claude-sonnet-5-5": { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 700, cache_creation_input_tokens: 5 } };
+    ev.push({ type: "orchestrator_usage", byModel: opus, t: 1 }, { type: "task_usage", taskId: "r-0", byModel: rawSonnet, t: 1 });
+    const r = analyzeRun(ev);
+    expect(r.orchFresh).toBe(200);
+    expect(r.orchTokens).toBe(9200);
+    expect(r.subFresh).toBe(20);
+    expect(r.subTokens).toBe(720);
+    // ponderado = tokens fresh x tarifa de entrada del modelo / tarifa de entrada de Opus (pricing.mjs)
+    expect(r.weighted).toBeCloseTo(200 * 1 + 20 * (2 / 4), 6);
+  });
+
   it("falta dato de inicio o fin: delta null y motivo", () => {
     expect(analyzeRun(run({ start: null, end: snap(0.1, 0.5) }))).toMatchObject({ delta5: null, delta7: null, reliable: false, reason: "sin cuota" });
     expect(analyzeRun(run({ start: snap(0.1, 0.5) }))).toMatchObject({ reliable: false, reason: "sin cuota" });
@@ -122,6 +136,28 @@ describe("buildCuotaReport / formatCuotaReport", () => {
     const opus = rows.find((r) => r.orchestrator === "claude-opus-5-5");
     expect(opus).toMatchObject({ profile: "personal", runs: 1, reliable: 1 });
     expect(opus.sum5).toBeCloseTo(10);
+  });
+
+  it("pp5h por Mtok ponderado por orquestador; muestra pequena marcada poco fiable", () => {
+    const heavy = (id, d) => {
+      const ev = run({ id, start: snap(0.1, 0.5), end: snap(0.1 + d, 0.5), tasks: 0, tokens: 0 });
+      ev.push({ type: "orchestrator_usage", byModel: { "claude-sonnet-5-5": { input: 2_000_000, output: 0, cacheRead: 50_000_000, cacheWrite5m: 0, cacheWrite1h: 0 } }, t: 2 });
+      return analyzeRun(ev);
+    };
+    const rows = buildCuotaReport([heavy("a", 0.04), heavy("b", 0.06)]);
+    // sonnet: 2 Mtok fresh x (2/4) = 1 Mtok ponderado por run; 10 pp en 2 Mtok ponderados
+    expect(rows[0].ppPerMtokW5).toBeCloseTo(5);
+    expect(rows[0].fewSamples).toBe(true);
+    const many = buildCuotaReport(Array.from({ length: 6 }, (_, i) => heavy(`m${i}`, 0.02)));
+    expect(many[0].fewSamples).toBe(false);
+    const text = formatCuotaReport([heavy("a", 0.04), heavy("b", 0.06)]);
+    expect(text).toMatch(/pp5h\/Mtok pond/);
+    expect(text).toMatch(/poco fiable/);
+  });
+
+  it("sin tokens ponderados no hay ratio", () => {
+    const ev = run({ start: snap(0.1, 0.5), end: snap(0.2, 0.5), tokens: 0 });
+    expect(buildCuotaReport([analyzeRun(ev)])[0].ppPerMtokW5).toBeNull();
   });
 
   it("con approx incluye en las sumas los runs antiguos aproximados", () => {

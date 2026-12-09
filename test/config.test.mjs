@@ -76,6 +76,18 @@ describe("seat", () => {
   });
 });
 
+describe("ROUTER_SHOW_USD", () => {
+  it("apagado por defecto: solo \"1\" lo enciende", () => {
+    expect(load({}).showUsd).toBe(false);
+    expect(load({ ROUTER_SHOW_USD: "0" }).showUsd).toBe(false);
+    expect(load({ ROUTER_SHOW_USD: "true" }).showUsd).toBe(false);
+    expect(load({ ROUTER_SHOW_USD: "1" }).showUsd).toBe(true);
+  });
+  it("se acepta en config.env", () => {
+    expect(CONFIG_KEYS).toContain("ROUTER_SHOW_USD");
+  });
+});
+
 describe("modo sombra", () => {
   const laya = "/h/.agent-router/laya-venv/bin/laya-serve";
   it("desactivado por defecto: sin Laya no se llama a 127.0.0.1:4318", () => {

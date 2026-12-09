@@ -26,7 +26,7 @@ function parseTokens(t) {
   const output = num(t.output_tokens) ?? 0;
   const cacheCreation = num(t.cache_creation_input_tokens) ?? 0;
   const cacheRead = num(t.cache_read_input_tokens) ?? 0;
-  return { input, output, cacheCreation, cacheRead, total: num(t.total_tokens) ?? input + output + cacheCreation + cacheRead };
+  return { input, output, cacheCreation, cacheRead, fresh: input + output + cacheCreation, total: num(t.total_tokens) ?? input + output + cacheCreation + cacheRead };
 }
 
 function parseCurrent(local) {
@@ -121,7 +121,8 @@ export function parseP90View(json) {
   };
 }
 
-const emptyTokens = () => ({ input: 0, output: 0, cacheCreation: 0, cacheRead: 0, total: 0 });
+// fresh = input + output + cacheCreation (sin lectura de caché); total la incluye.
+const emptyTokens = () => ({ input: 0, output: 0, cacheCreation: 0, cacheRead: 0, fresh: 0, total: 0 });
 const emptyBucket = () => ({ tokens: emptyTokens(), costUsd: { router: 0, monitor: 0, mixed: false }, byModel: [] });
 
 function addTo(bucket, model, tk, costRouter, costMonitor, priced) {
@@ -159,8 +160,9 @@ export function summarizeEntries(report, { now }) {
     const model = str(e.model) ?? "unknown";
     const tk = {
       input: num(e.input_tokens) ?? 0, output: num(e.output_tokens) ?? 0,
-      cacheCreation: num(e.cache_creation_tokens) ?? 0, cacheRead: num(e.cache_read_tokens) ?? 0, total: 0
+      cacheCreation: num(e.cache_creation_tokens) ?? 0, cacheRead: num(e.cache_read_tokens) ?? 0, fresh: 0, total: 0
     };
+    tk.fresh = tk.input + tk.output + tk.cacheCreation;
     tk.total = num(e.total_tokens) ?? tk.input + tk.output + tk.cacheCreation + tk.cacheRead;
     const monitorCost = num(e.cost_usd) ?? 0;
     const ours = costOf(model, { input: tk.input, output: tk.output, cacheRead: tk.cacheRead, cacheWrite5m: tk.cacheCreation, cacheWrite1h: 0 });

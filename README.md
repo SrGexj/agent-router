@@ -182,7 +182,8 @@ Solo `src/config.mjs` lee variables de entorno. El resto del código recibe la c
 | `ROUTER_MAX_BUDGET_USD` | sin tope | Tope de gasto por ejecución. |
 | `CLAUDE_BIN` | `claude` | Binario de Claude Code. |
 | `ROUTER_RELEVO_TOKENS` | `150000` | Contexto (tokens) de la sesión principal a partir del cual el orquestador escribe `RELEVO.md` en la raíz del proyecto (Hecho / No hecho / Pendiente / Decisiones / Contexto mínimo) y te pide teclear `/clear`; un hook `SessionStart` (`clear` y `startup`) inyecta `RELEVO.md` y el `MEMORY.md` del proyecto, y la sesión vuelca el resumen a memoria y borra `RELEVO.md` (el hook no lo borra). Conviene añadir `RELEVO.md` al `.gitignore` de tus proyectos. La statusline y el dashboard muestran «relevo». |
-| `ROUTER_SEAT_USD` | sin definir | Precio mensual de tu plan. Sin él no se muestra «Rendimiento del seat». |
+| `ROUTER_SEAT_USD` | sin definir | Precio mensual de tu plan. Solo se usa con `ROUTER_SHOW_USD=1`: sin él no se muestra «Rendimiento del seat». |
+| `ROUTER_SHOW_USD` | `0` | Con `1` el dashboard muestra también importes en $ (equivalente a tarifa de API). Apagado, la UI habla solo de tokens. |
 | `ROUTER_MONITOR_BIN` | `claude-monitor` | Ruta de claude-monitor. El instalador fija la ruta absoluta si la encuentra. |
 | `ROUTER_MONITOR_WAREHOUSE` | activo | `0` apaga el histórico de claude-monitor (sin totales por día, semana y mes). |
 | `ROUTER_SHADOW` | `auto` | `auto`: activo si Laya está instalada. `1` lo fuerza; `0` lo apaga. |
@@ -264,3 +265,11 @@ CI (`.github/workflows/ci.yml`) corre en cada PR y en `main`, en Ubuntu y macOS:
 Licencia MIT. Copyright (c) 2026 Juan Antonio Jiménez. Ver [LICENSE](LICENSE).
 
 Las dependencias y los componentes de terceros (Laya de Convai Innovations, claude-monitor, Claude Code de Anthropic, las tipografías Inter y JetBrains Mono, entre otros) están listados en [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## Tokens "fresh" y cuota evitada
+
+Desde esta versión la cifra principal de volumen en toda la UI son los tokens **fresh**: entrada + salida + caché escrita (5 min y 1 h), sin caché leída. La caché leída se muestra aparte, y el total solo en el desglose por tipo. El histórico anterior se medía como total, así que **no es comparable** con las cifras nuevas.
+
+- «Cuota evitada estimada vs todo-Opus» (%) sustituye al ahorro en $. Es una estimación: pondera por tarifa de API como proxy y supone que Opus habría gastado los mismos tokens. Los modelos sin precio conocido no cuentan y se señalan.
+- El informe de cuota añade la columna `pp5h/Mtok pond` (puntos de la ventana de 5 h por millón de tokens fresh ponderados por modelo). Con pocas ejecuciones se marca con `*` como poco fiable.
+- No está verificado si la caché leída consume cuota igual en el plan Pro; por eso el ponderado la deja fuera.

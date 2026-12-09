@@ -37,6 +37,17 @@ describe("tailer", () => {
   });
 });
 
+describe("API /api/config", () => {
+  it("los dólares van apagados por defecto", async () => {
+    const res = await request(createApp({ store: createStore({ runsDir: "/nada" }) })).get("/api/config").expect(200);
+    expect(res.body).toEqual({ showUsd: false });
+  });
+  it("showUsd sale de la configuración del servidor", async () => {
+    const res = await request(createApp({ store: createStore({ runsDir: "/nada" }), showUsd: true })).get("/api/config").expect(200);
+    expect(res.body).toEqual({ showUsd: true });
+  });
+});
+
 describe("API /api/profiles", () => {
   it("manda las etiquetas de los perfiles configuradas en el servidor", async () => {
     const profileLabels = { trabajo: "Principal", cliente: "Cliente" };

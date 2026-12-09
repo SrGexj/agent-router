@@ -4,6 +4,8 @@ import { basename, join } from "node:path";
 import { LAYA_ROUTING_MODES } from "./core/laya-routing.mjs";
 import { RELEVO_TOKENS_DEFAULT } from "./core/compaction.mjs";
 
+const CACHE_TTL_DEFAULT = 3_600_000; // 1 h
+
 const PERMISSION_MODES = new Set(["acceptEdits", "auto", "manual", "dontAsk", "plan"]);
 const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost", "::1"]);
 
@@ -69,7 +71,7 @@ function resolveProfiles(env, home, exists) {
 export const CONFIG_KEYS = Object.freeze([
   "CLAUDE_BIN",
   "ROUTER_HOST", "ROUTER_PORT", "ROUTER_ALLOW_REMOTE", "ROUTER_ACCESS_TOKEN", "ROUTER_PERMISSION_MODE", "ROUTER_EFFORT", "ROUTER_FALLBACK_MODEL", "ROUTER_MAX_BUDGET_USD",
-  "ROUTER_RELEVO_TOKENS", "ROUTER_SEAT_USD", "ROUTER_SHOW_USD", "ROUTER_MONITOR_BIN", "ROUTER_MONITOR_WAREHOUSE",
+  "ROUTER_RELEVO_TOKENS", "ROUTER_CACHE_TTL_MS", "ROUTER_SEAT_USD", "ROUTER_SHOW_USD", "ROUTER_MONITOR_BIN", "ROUTER_MONITOR_WAREHOUSE",
   "ROUTER_SHADOW", "ROUTER_SHADOW_PROVIDER", "ROUTER_SHADOW_MODEL",
   "ROUTER_LAYA_URL", "ROUTER_LAYA_ROUTING", "ROUTER_LAYA_ROUTING_MODEL", "ROUTER_LAYA_EXTRA_MODELS", "ROUTER_LAYA_DOWNGRADE_THRESHOLD", "ROUTER_LAYA_TIMEOUT_MS", "ROUTER_LAYA_VENV", "ROUTER_LAYA_HF_HOME", "ROUTER_LAYA_PYTHON",
   "ROUTER_PROFILE_LABEL", "ROUTER_PROFILE2_DIR", "ROUTER_PROFILE2_LABEL", "ROUTER_PROFILE2_ALIAS", "ROUTER_PROFILE2_ARGS",
@@ -189,6 +191,7 @@ export function loadConfig(processEnv = process.env, { exists = existsSync, read
   const tmo = Number(env.ROUTER_LAYA_TIMEOUT_MS);
 
   const relevo = Number(env.ROUTER_RELEVO_TOKENS);
+  const cacheTtl = Number(env.ROUTER_CACHE_TTL_MS);
 
   const budget = env.ROUTER_MAX_BUDGET_USD ? Number(env.ROUTER_MAX_BUDGET_USD) : null;
   const seat = env.ROUTER_SEAT_USD ? Number(env.ROUTER_SEAT_USD) : null;
@@ -212,6 +215,8 @@ export function loadConfig(processEnv = process.env, { exists = existsSync, read
     claudeDir: env.CLAUDE_CONFIG_DIR || activeProfile?.dir || join(userHome, ".claude"),
     // Contexto (tokens) de la sesión principal a partir del cual el orquestador escribe el relevo.
     relevoTokens: env.ROUTER_RELEVO_TOKENS && Number.isInteger(relevo) && relevo > 0 ? relevo : RELEVO_TOKENS_DEFAULT,
+    // Inactividad (ms) a partir de la cual la caché de prompt se da por fría.
+    cacheTtlMs: env.ROUTER_CACHE_TTL_MS && Number.isInteger(cacheTtl) && cacheTtl > 0 ? cacheTtl : CACHE_TTL_DEFAULT,
     host,
     port: Number(env.ROUTER_PORT || 4317),
     accessToken,

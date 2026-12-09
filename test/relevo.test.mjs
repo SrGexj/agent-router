@@ -11,7 +11,7 @@ import {
   RELEVO_TOKENS_DEFAULT, contextState, contextFromStatusline, contextAdvice, runContext, RELEVO_HELP
 } from "../src/core/compaction.mjs";
 import { reduceRun } from "../src/core/reducer.mjs";
-import { claudeProjectSlug, memoryIndexPath, relevoPath, relevoPrompt, relevoStartupContext, decideRelevo, withRelevoTag, runningSubagents, subagentsNote } from "../src/core/relevo.mjs";
+import { claudeProjectSlug, memoryIndexPath, relevoPath, relevoPrompt, relevoStartupContext, decideRelevo, decideCacheFria, cacheFriaPrompt, COLD_CACHE_MIN_TOKENS, withRelevoTag, runningSubagents, subagentsNote } from "../src/core/relevo.mjs";
 import { buildOrchestratorPrompt } from "../src/core/prompt.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -30,6 +30,16 @@ describe("config: ROUTER_RELEVO_TOKENS", () => {
     expect(load({ ROUTER_RELEVO_TOKENS: "100000" }).relevoTokens).toBe(100_000);
     expect(load({ ROUTER_RELEVO_TOKENS: "basura" }).relevoTokens).toBe(150_000);
     expect(load({ ROUTER_RELEVO_TOKENS: "-5" }).relevoTokens).toBe(150_000);
+  });
+});
+
+describe("config: ROUTER_CACHE_TTL_MS", () => {
+  it("por defecto 1 h, se puede cambiar y está en CONFIG_KEYS", () => {
+    const load = (extra = {}) => loadConfig({ HOME: "/h", ROUTER_HOME: "/h/.agent-router", ...extra }, { exists: () => false, readFile: () => { throw Object.assign(new Error("x"), { code: "ENOENT" }); }, warn: () => {} });
+    expect(load().cacheTtlMs).toBe(3_600_000);
+    expect(load({ ROUTER_CACHE_TTL_MS: "300000" }).cacheTtlMs).toBe(300_000);
+    expect(load({ ROUTER_CACHE_TTL_MS: "basura" }).cacheTtlMs).toBe(3_600_000);
+    expect(load({ ROUTER_CACHE_TTL_MS: "-1" }).cacheTtlMs).toBe(3_600_000);
   });
 });
 
@@ -60,6 +70,25 @@ describe("relevo: reglas puras", () => {
     expect(decideRelevo({ ...ok, asked: true })).toBeNull();
     expect(decideRelevo({ ...ok, tokens: 0 })).toBeNull();
     expect(decideRelevo({ ...ok, tokens: undefined })).toBeNull();
+  });
+
+  it("decideCacheFria: frío, no frío, contexto pequeño, ya avisado y RELEVO existente", () => {
+    const H = 3_600_000;
+    const ok = { lastActivity: 1_000, now: 1_000 + H + 6 * 60_000, ttlMs: H, tokens: 50_000, asked: false, hasRelevo: false };
+    const m = decideCacheFria(ok);
+    expect(m).toBe(cacheFriaPrompt(H + 6 * 60_000));
+    expect(m).toContain("Caché fría (66 min sin actividad)");
+    expect(m).toContain("/clear");
+    expect(decideCacheFria({ ...ok, now: 1_000 + H })).toBeNull(); // justo en el TTL: aún no
+    expect(decideCacheFria({ ...ok, now: 1_000 + 60_000 })).toBeNull();
+    expect(COLD_CACHE_MIN_TOKENS).toBe(30_000);
+    expect(decideCacheFria({ ...ok, tokens: 29_999 })).toBeNull();
+    expect(decideCacheFria({ ...ok, tokens: 30_000 })).not.toBeNull();
+    expect(decideCacheFria({ ...ok, tokens: undefined })).toBeNull();
+    expect(decideCacheFria({ ...ok, asked: true })).toBeNull();
+    expect(decideCacheFria({ ...ok, hasRelevo: true })).toBeNull();
+    expect(decideCacheFria({ ...ok, lastActivity: 0 })).toBeNull(); // sin marca de actividad
+    expect(decideCacheFria({ ...ok, lastActivity: undefined })).toBeNull();
   });
 
   it("contexto de arranque: relevo + memoria, instrucción de volcar y borrar, sin ninguno null", () => {
@@ -202,6 +231,7 @@ function runBin(script, stdin, env = {}) {
     const base = { ...process.env, ROUTER_HOME: join(home, ".agent-router"), HOME: home };
     delete base.CLAUDE_CONFIG_DIR;
     delete base.ROUTER_RELEVO_TOKENS;
+    delete base.ROUTER_CACHE_TTL_MS;
     const child = spawn(process.execPath, [join(ROOT, script)], { env: { ...base, ...env } });
     let out = "";
     child.stdout.on("data", (d) => { out += d; });
@@ -229,6 +259,36 @@ describe.each(PROFILES)("hook de relevo en $alias", ({ id, dir }) => {
     expect((await prompt()).out).toBe("");
     await saveCtx(240_000);
     expect((await prompt()).out).toBe("");
+  });
+
+  it("caché fría: avisa una vez por periodo frío, no con RELEVO.md y se reinicia con Stop", async () => {
+    const sessions = createSessions({ dir: join(routerHome(), "sessions") });
+    const old = Date.now() - 2 * 3_600_000;
+    await saveCtx(50_000);
+    await sessions.saveFlags(sid, { relevoAsked: false, directEdits: 0, lastActivity: old, coldAsked: false });
+    const o = JSON.parse((await prompt()).out);
+    expect(o.hookSpecificOutput.additionalContext).toMatch(/^Caché fría \(1[12]\d min sin actividad\)/);
+    expect((await prompt()).out).toBe(""); // la actividad del propio mensaje deja la caché caliente
+    await sessions.saveFlags(sid, { ...(await sessions.loadFlags(sid)), lastActivity: old });
+    expect((await prompt()).out).toBe(""); // ya avisado en este periodo (sin Stop entre medias)
+    await runBin("bin/router-hook.mjs", { hook_event_name: "Stop", session_id: sid, cwd }, env());
+    const f = await sessions.loadFlags(sid);
+    expect(f.coldAsked).toBe(false);
+    expect(Date.now() - f.lastActivity).toBeLessThan(60_000);
+  });
+
+  it("caché fría: sin aviso si hay RELEVO.md o el contexto es pequeño", async () => {
+    const sessions = createSessions({ dir: join(routerHome(), "sessions") });
+    const old = Date.now() - 2 * 3_600_000;
+    const proj = join(home, "p");
+    await mkdir(proj, { recursive: true });
+    await sessions.saveFlags(sid, { relevoAsked: false, directEdits: 0, lastActivity: old, coldAsked: false });
+    await saveCtx(10_000);
+    expect((await prompt({ cwd: proj })).out).toBe("");
+    await saveCtx(50_000);
+    await sessions.saveFlags(sid, { relevoAsked: false, directEdits: 0, lastActivity: old, coldAsked: false });
+    await writeFile(join(proj, "RELEVO.md"), "x");
+    expect((await prompt({ cwd: proj })).out).toBe("");
   });
 
   it("respeta ROUTER_RELEVO_TOKENS y sin dato de contexto no avisa", async () => {

@@ -1,6 +1,8 @@
 // Resumen de un subagente a partir de su transcript JSONL: estado real, modelo real, tokens, herramientas y duración.
 // Puro: recibe el texto. El modelo sale de los mensajes del subagente, no del subagent_type pedido (un hook puede reescribirlo).
 
+import { freshTokens } from "./usage.mjs";
+
 const SYNTHETIC = "<synthetic>";
 const INTERRUPT = "[Request interrupted by user";
 const LIMIT_TEXT = /usage limit|hit your limit|limit reached|rate[ _-]?limit/i;
@@ -43,7 +45,7 @@ export function summarizeSubagent(text) {
   let tokens = null;
   if (byMessage.size) {
     tokens = 0;
-    for (const u of byMessage.values()) tokens += (u.input_tokens ?? 0) + (u.output_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
+    for (const u of byMessage.values()) tokens += freshTokens(u);
   }
 
   let status = "completed";

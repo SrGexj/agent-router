@@ -15,6 +15,8 @@ describe("parseMonitorSnapshot", () => {
     expect(s.window5h).toMatchObject({ usedPct: 26.4, resetsAt: 1792051200, source: "claude_code_jsonl", confidence: "local_estimate" });
     expect(s.window5h.tokensUsed).toBe(104141);
     expect(s.current.tokens.total).toBe(29277987);
+    const t = s.current.tokens;
+    expect(t.fresh).toBe(t.input + t.output + t.cacheCreation); // sin lectura de caché
     expect(s.current.costUsd).toBeCloseTo(73.533422, 4);
     expect(s.current.byModel.map((m) => m.family)).toEqual(["opus", "sonnet"]);
     expect(s.burnRate).toEqual({ tokensPerMinute: expect.any(Number), costPerHour: expect.any(Number) });
@@ -68,6 +70,13 @@ describe("summarizeEntries", () => {
     expect(t.today.tokens.total).toBe(1500);
     expect(t.week.tokens.total).toBe(4500); // 15, 12 y 9 oct (hoy-6)
     expect(t.month.tokens.total).toBe(6000);
+  });
+
+  it("fresh = entrada + salida + caché escrita; la caché leída solo suma al total", () => {
+    const r = { entries: [entry("2026-10-15", "claude-opus-5-5", { cache_creation_tokens: 200, cache_read_tokens: 9000, total_tokens: 10700 })] };
+    const t = summarizeEntries(r, { now: NOW });
+    expect(t.today.tokens).toMatchObject({ fresh: 1700, total: 10700, cacheRead: 9000 });
+    expect(t.today.byModel[0].tokens.fresh).toBe(1700);
   });
 
   it("la semana incluye el día hoy-6 y excluye el anterior", () => {

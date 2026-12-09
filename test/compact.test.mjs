@@ -1,6 +1,9 @@
 import { describe, it, expect } from "vitest";
 import { windowLine, savingsLines, shadowLines, p90Lines, p90ForecastLine, sourcesLines, quotaBadge } from "../dashboard/src/compact.js";
 import { fmtClock } from "../dashboard/src/captions.js";
+import { setShowUsd } from "../dashboard/src/flags.js";
+
+const withUsd = (fn) => { setShowUsd(true); try { return fn(); } finally { setShowUsd(false); } };
 
 const clock = (s) => fmtClock(s);
 
@@ -50,12 +53,24 @@ describe("windowLine con fuente no oficial", () => {
 
 describe("savingsLines", () => {
   const s = { runs: 8, savingsPct: 15.2, total: 16.28, opusEquivalentUsd: 19.18, tokens: 3_200_000, tokenTypes: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4 } };
-  it("una línea de porcentaje y una de importes; tokens al title", () => {
+  it("cuota evitada estimada: % con ≈, tokens y ejecuciones; sin $ con el flag apagado", () => {
     const l = savingsLines(s);
-    expect(l.pct).toBe("15 %");
-    expect(l.detail).toBe("16,28 $ de 19,18 $ · 8 ejec.");
+    expect(l.label).toMatch(/Cuota evitada est/);
+    expect(l.pct).toBe("≈ 15 %");
+    expect(l.detail).toBe("3,2 M tok · 8 ejec.");
     expect(l.title).toContain("3,2 M tok");
     expect(l.title).toContain("entrada");
+    expect(l.title).toMatch(/tarifa de API/);
+    expect(l.title).toMatch(/hipotético/);
+    expect(JSON.stringify(l)).not.toContain("$");
+  });
+  it("con ROUTER_SHOW_USD=1 el $ va al tooltip", () => {
+    withUsd(() => expect(savingsLines(s).title).toContain("16,28 $ en vez de 19,18 $"));
+  });
+  it("señala los modelos excluidos por no tener precio", () => {
+    const l = savingsLines({ ...s, excluded: ["modelo-raro"] });
+    expect(l.title).toContain("Excluidos por no tener precio: modelo-raro");
+    expect(l.detail).toContain("excluye modelos sin precio");
   });
   it("sin ejecuciones no hay bloque; sin porcentaje, guion", () => {
     expect(savingsLines({ ...s, runs: 0 })).toBeNull();
@@ -71,8 +86,16 @@ describe("shadowLines", () => {
     expect(l).toMatchObject({ name: "Laya", pct: "41 %", ratio: "(9/22)", summary: "Detalle Laya" });
     expect(l.title).toBe("Laya en sombra: acierta 9 de 22");
   });
-  it("el resto va al detalle sin perder datos", () => {
+  it("flag apagado: ni un $ en el detalle, pero se conservan los fallos", () => {
     const d = shadowLines(sh).detail.join("\n");
+    expect(d).not.toContain("$");
+    expect(d).toContain("1 fallo");
+    expect(d).toContain("Datos para entrenar: 5 (1 corregida)");
+  });
+  it("el resto va al detalle sin perder datos", () => {
+    setShowUsd(true);
+    const d = shadowLines(sh).detail.join("\n");
+    setShowUsd(false);
     expect(d).toContain("ahorraría");
     expect(d).toContain("0,0012 $");
     expect(d).toContain("1 fallo");
@@ -82,7 +105,7 @@ describe("shadowLines", () => {
     expect(d).toContain("orquestador 1");
   });
   it("coste negativo dice costaría; sin n no hay bloque", () => {
-    expect(shadowLines({ ...sh, savingsUsd: -1 }).detail.join()).toContain("costaría");
+    withUsd(() => expect(shadowLines({ ...sh, savingsUsd: -1 }).detail.join()).toContain("costaría"));
     expect(shadowLines({ ...sh, n: 0 })).toBeNull();
   });
 });
@@ -94,12 +117,19 @@ const p90 = (o = {}) => ({
 });
 
 describe("p90Lines", () => {
-  it("tokens en una línea y mensajes · coste · ritmo en otra", () => {
+  it("tokens en una línea y mensajes · ritmo en otra, sin $ con el flag apagado", () => {
     const l = p90Lines(p90());
     expect(l.tokens).toBe("101,7 k / 394,2 k tok · 26 %");
     expect(l.pct).toBe(26);
-    expect(l.detail).toBe("678 mensajes · ≈ 87,89 $ · 822 tok/min");
-    expect(l.detailTitle).toContain("5,50 $/h");
+    expect(l.detail).toBe("678 mensajes · 822 tok/min");
+    expect(l.detailTitle).toBeUndefined();
+  });
+  it("con ROUTER_SHOW_USD=1 añade coste y ritmo en $", () => {
+    withUsd(() => {
+      const l = p90Lines(p90());
+      expect(l.detail).toBe("678 mensajes · ≈ 87,89 $ · 822 tok/min");
+      expect(l.detailTitle).toContain("5,50 $/h");
+    });
   });
   it("título corto y subtítulo en el tooltip", () => {
     const l = p90Lines(p90());
@@ -144,13 +174,15 @@ describe("sourcesLines", () => {
   it("tokens, precios del router y fuente de ventanas", () => {
     const l = sourcesLines(base, { window5h: { confidence: "local_estimate" }, window7d: null }).join("\n");
     expect(l).toContain("claude-monitor 4.0.0 (estimación local)");
-    expect(l).toContain("precios del monitor");
+    expect(l).toContain("Tokens: fresh");
+    expect(l).not.toContain("Coste equivalente"); // flag apagado
+    withUsd(() => expect(sourcesLines(base, {}).join("\n")).toContain("precios del monitor"));
     expect(l).toContain("Ventanas: estimación local (puede no reflejar tu plan)");
     expect(l).toContain("warehouse del monitor apagado");
   });
   it("con totales, precios del router y diferencia con el monitor", () => {
     const tk = { month: { costUsd: { router: 100, monitor: 1928 } } };
-    const l = sourcesLines({ ...base, tokens: tk }, { window5h: { confidence: "official" }, window7d: { confidence: "official" } }).join("\n");
+    const l = withUsd(() => sourcesLines({ ...base, tokens: tk }, { window5h: { confidence: "official" }, window7d: { confidence: "official" } }).join("\n"));
     expect(l).toContain("pricing.mjs");
     expect(l).toContain("≈ 1928,00 $");
     expect(l).toContain("Ventanas: oficial");

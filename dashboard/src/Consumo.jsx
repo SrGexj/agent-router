@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { fmtClock, fmtCost, fmtModel, fmtTokens } from "./captions.js";
+import { showUsd } from "./flags.js";
 import { forecastVerdict, pickWindows } from "../../src/core/consumo.mjs";
 import WindowLine from "./WindowLine.jsx";
 import { useProfileLabel } from "./profiles.js";
@@ -41,13 +42,16 @@ function Window({ kind, w }) {
   return <WindowLine line={windowLine(kind, w.usedPct, w.resetsAt, { estimate: w.confidence !== "official", note: w.confidence === "local_estimate" ? "estimación local (puede no reflejar tu plan)" : undefined })} />;
 }
 
+// Tokens fresh (entrada + salida + caché escrita) como cifra principal; la caché leída y el total, en el tooltip.
+const tokenTitle = (t) => `entrada ${fmtTokens(t.input)} · salida ${fmtTokens(t.output)} · caché escrita ${fmtTokens(t.cacheCreation)} · caché leída ${fmtTokens(t.cacheRead)} (aparte) · total ${fmtTokens(t.total)}`;
+
 function PeriodRow({ label, bucket, mixedNote }) {
   const c = bucket.costUsd;
   return (
     <div className="crow">
       <span>{label}</span>
-      <b title={`entrada ${fmtTokens(bucket.tokens.input)} · salida ${fmtTokens(bucket.tokens.output)} · caché ${fmtTokens(bucket.tokens.cacheCreation + bucket.tokens.cacheRead)}`}>{fmtTokens(bucket.tokens.total)} tok</b>
-      <em title={mixedNote}>≈ {fmtCost(c.router)}{c.mixed ? "*" : ""}</em>
+      <b title={tokenTitle(bucket.tokens)}>{fmtTokens(bucket.tokens.fresh)} tok</b>
+      {showUsd() && <em title={mixedNote}>≈ {fmtCost(c.router)}{c.mixed ? "*" : ""}</em>}
     </div>
   );
 }
@@ -59,15 +63,16 @@ function ByModel({ bucket }) {
       <summary>Por modelo (este mes)</summary>
       {bucket.byModel.map((m) => (
         <div key={m.model} className="crow sub">
-          <span>{fmtModel(m.model)}</span><b>{fmtTokens(m.tokens.total)} tok</b><em>≈ {fmtCost(m.costUsd.router)}</em>
+          <span>{fmtModel(m.model)}</span><b title={tokenTitle(m.tokens)}>{fmtTokens(m.tokens.fresh)} tok</b>{showUsd() && <em>≈ {fmtCost(m.costUsd.router)}</em>}
         </div>
       ))}
     </details>
   );
 }
 
+// «API vs seat» compara dólares: solo con ROUTER_SHOW_USD=1.
 function SeatLine({ seat, seatUsdMonth }) {
-  if (!seat || seat.ratio == null) return null;
+  if (!showUsd() || !seat || seat.ratio == null) return null;
   const api = seat.savedUsd + seatUsdMonth;
   const where = seat.basis === "router" ? "este mes" : "en el histórico local (~30 días)";
   return (
@@ -120,7 +125,7 @@ function ProfileBlock({ name, p, seatUsdMonth, single, quota, now }) {
       {p.burnRate && !p90Rate && (
         <div className="qmeta">
           Ritmo actual: {p.burnRate.tokensPerMinute != null ? `${fmtTokens(Math.round(p.burnRate.tokensPerMinute))} tok/min` : "—"}
-          {p.burnRate.costPerHour != null ? ` · ≈ ${fmtCost(p.burnRate.costPerHour)}/h en API` : ""}
+          {p.burnRate.costPerHour != null && showUsd() ? ` · ≈ ${fmtCost(p.burnRate.costPerHour)}/h en API` : ""}
         </div>
       )}
 
@@ -137,16 +142,16 @@ function ProfileBlock({ name, p, seatUsdMonth, single, quota, now }) {
         ) : (
           <>
             {cur?.tokens && (
-              <div className="crow"><span>Sesión de 5 h</span><b>{fmtTokens(cur.tokens.total)} tok</b><em>{cur.costUsd != null ? `≈ ${fmtCost(cur.costUsd)}` : "—"}</em></div>
+              <div className="crow"><span>Sesión de 5 h</span><b title={tokenTitle(cur.tokens)}>{fmtTokens(cur.tokens.fresh)} tok</b>{showUsd() && <em>{cur.costUsd != null ? `≈ ${fmtCost(cur.costUsd)}` : "—"}</em>}</div>
             )}
             {p.history?.tokens != null && (
-              <div className="crow"><span>Histórico local (~30 días)</span><b>{fmtTokens(p.history.tokens)} tok</b><em>{p.history.costUsd != null ? `≈ ${fmtCost(p.history.costUsd)}` : "—"}</em></div>
+              <div className="crow"><span>Histórico local (~30 días)</span><b title="Total con caché leída: el monitor no separa los tokens fresh en el histórico">{fmtTokens(p.history.tokens)} tok (total)</b>{showUsd() && <em>{p.history.costUsd != null ? `≈ ${fmtCost(p.history.costUsd)}` : "—"}</em>}</div>
             )}
             {cur?.byModel?.length > 0 && (
               <details className="cmodels">
                 <summary>Por modelo (sesión de 5 h)</summary>
                 {cur.byModel.map((m) => (
-                  <div key={m.family} className="crow sub"><span>{FAMILY_NAME[m.family] ?? m.family}</span><b>{m.pct != null ? `${m.pct} %` : "—"}</b><em>{m.costUsd != null ? `≈ ${fmtCost(m.costUsd)}` : "—"}</em></div>
+                  <div key={m.family} className="crow sub"><span>{FAMILY_NAME[m.family] ?? m.family}</span><b>{m.pct != null ? `${m.pct} %` : "—"}</b>{showUsd() && <em>{m.costUsd != null ? `≈ ${fmtCost(m.costUsd)}` : "—"}</em>}</div>
                 ))}
               </details>
             )}
@@ -181,10 +186,14 @@ function Sources({ entries, quotas, now, seat }) {
         </div>
       ))}
       <div className="qmeta cwhere">
-        {seat != null
-          ? <>Precio del seat aproximado ({fmtCost(seat)} al mes), configurable con <code>ROUTER_SEAT_USD</code>. </>
-          : <>Sin precio del seat: define <code>ROUTER_SEAT_USD</code> (dólares al mes) para ver el rendimiento frente a la API. </>}
-        El equivalente en API es lo que costaría pagar por token; con suscripción no lo pagas.
+        {showUsd() ? (
+          <>
+            {seat != null
+              ? <>Precio del seat aproximado ({fmtCost(seat)} al mes), configurable con <code>ROUTER_SEAT_USD</code>. </>
+              : <>Sin precio del seat: define <code>ROUTER_SEAT_USD</code> (dólares al mes) para ver el rendimiento frente a la API. </>}
+            El equivalente en API es lo que costaría pagar por token; con suscripción no lo pagas.
+          </>
+        ) : <>Tokens fresh = entrada + salida + caché escrita; la caché leída va aparte, en el tooltip de cada cifra.</>}
       </div>
     </details>
   );

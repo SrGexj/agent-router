@@ -1,6 +1,7 @@
 // Título y explicación de la fase actual, bajo la línea de tiempo. Puro.
 import { isStale, workerView } from "../../src/core/view.mjs";
 import { costBreakdown, runTotals, shadowVerdict, spendUnknown } from "../../src/core/details.mjs";
+import { showUsd } from "./flags.js";
 
 const pad = (n) => String(n).padStart(2, "0");
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -31,12 +32,12 @@ function tasksOf(run) {
   return run ? run.taskOrder.map((id) => run.tasks[id]) : [];
 }
 
-// "5 encargos · 4,20 $ · 1,2 M tok · 3 min 10 s". Sin datos de uso, sin $ ni tokens; "parcial" si faltan datos.
+// "5 encargos · 1,2 M tok · 3 min 10 s" (tokens fresh; el $ solo con ROUTER_SHOW_USD=1). Sin datos de uso, sin tokens; "parcial" si faltan datos.
 export function summaryLine(run, now) {
   const t = runTotals(run, now);
   const parts = [plural(t.tasks, "encargo", "encargos")];
-  if (t.costUsd != null) parts.push(fmtCost(t.costUsd));
   if (t.tokens != null) parts.push(`${fmtTokens(t.tokens)} tok`);
+  if (t.costUsd != null && showUsd()) parts.push(fmtCost(t.costUsd));
   if (t.partial) parts.push("parcial");
   parts.push(fmtDuration(t.durationMs));
   return parts.join(" · ");
@@ -111,7 +112,7 @@ export function spendLabels(run, share) {
   return { opus: one("opus", unknown.opus), sonnet: one("sonnet", unknown.sonnet), haiku: one("haiku", unknown.haiku) };
 }
 
-// Bajo un trabajador: "Sonnet 5.5 · 3 encargos · 3,00 $ · 1,1 M tok" (coste y tokens si hay uso), o "Sonnet · sin encargos".
+// Bajo un trabajador: "Sonnet 5.5 · 3 encargos · 1,1 M tok" (tokens fresh si hay uso; el coste solo con ROUTER_SHOW_USD=1), o "Sonnet · sin encargos".
 export function workerSub(run, node, fallback) {
   const v = workerView(run, node, 0);
   if (v.total === 0) return run?.endedAt != null ? fallback : `${fallback} · sin encargos`; // terminada: el pill ya dice "Sin encargos"
@@ -119,8 +120,8 @@ export function workerSub(run, node, fallback) {
   const tokens = part.tokens || v.tokens;
   const model = fmtModel(v.model || null);
   const parts = [model === "—" ? fallback : model, plural(v.total, "encargo", "encargos")];
-  if (part.costUsd > 0) parts.push(fmtCost(part.costUsd));
   if (tokens) parts.push(`${fmtTokens(tokens)} tok`);
+  if (part.costUsd > 0 && showUsd()) parts.push(fmtCost(part.costUsd));
   return parts.join(" · ");
 }
 
@@ -202,11 +203,11 @@ export function fmtModel(model) {
 // Desglose por tipo de token, para tooltips y listas desplegables.
 export function fmtTokenTypes(t) {
   if (!t) return "";
-  return `entrada ${fmtTokens(t.input)} · salida ${fmtTokens(t.output)} · lectura de caché ${fmtTokens(t.cacheRead)} · escritura de caché ${fmtTokens(t.cacheWrite)}`;
+  return `entrada ${fmtTokens(t.input)} · salida ${fmtTokens(t.output)} · escritura de caché ${fmtTokens(t.cacheWrite)} · lectura de caché ${fmtTokens(t.cacheRead)} (aparte, no cuenta en tokens)`;
 }
 
-// Tooltip de la barra de uso: tokens totales por modelo y, aparte, los nuevos (sin lectura de caché).
+// Tooltip de la barra de uso: tokens fresh por modelo (cifra principal) y, aparte, el total con la lectura de caché.
 export function usageTitle(uso) {
-  const row = (label, k) => `${label} ${fmtTokens(uso.tokens[k])} (nuevos ${fmtTokens(uso.fresh[k])})`;
-  return `Reparto de tokens (entrada + salida + caché leída + caché escrita), orquestador incluido. ${row("Opus", "opus")} · ${row("Sonnet", "sonnet")} · ${row("Haiku", "haiku")}. «Nuevos» = sin caché leída.`;
+  const row = (label, k) => `${label} ${fmtTokens(uso.fresh[k])} (total ${fmtTokens(uso.total[k])})`;
+  return `Reparto de tokens fresh (entrada + salida + caché escrita, sin caché leída), orquestador incluido. ${row("Opus", "opus")} · ${row("Sonnet", "sonnet")} · ${row("Haiku", "haiku")}. «Total» suma también la caché leída.`;
 }

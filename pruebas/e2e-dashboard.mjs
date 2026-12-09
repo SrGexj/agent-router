@@ -12,6 +12,7 @@
 //   E2E_SHOT_RUNS=/ruta/ejecuciones.png E2E_SHOT_TASKS=/ruta/encargos.png  (capturas con filtros aplicados)
 //   E2E_SHOT_CONSUMO=/ruta/consumo.png npm run e2e   (captura del panel Consumo con el warehouse del monitor activado)
 //   E2E_SHOT_CONSUMO_P90=/ruta/consumo-p90.png npm run e2e   (panel Consumo a 390 px con el bloque P90, con el doble del monitor)
+//   E2E_SHOT_SIN_USD=/ruta/sin-usd.png npm run e2e   (página completa con ROUTER_SHOW_USD apagado)
 //   E2E_SHOT_CONSUMO_OFICIAL=/ruta/consumo-oficial.png npm run e2e   (paneles Consumo y Cuota a 390 px con la cuota oficial de un perfil; el de Cuota va en consumo-oficial-cuota.png)
 //
 // No llama a Claude ni a claude-monitor: usa pruebas/fake-claude.mjs y pruebas/fake-monitor.mjs, que reproducen salidas reales.
@@ -50,6 +51,8 @@ const env = {
   // sus etiquetas y el precio del seat, para que existan las cabeceras de perfil y la línea de rendimiento.
   ROUTER_PROFILE_LABEL: "Trabajo", ROUTER_PROFILE2_DIR: join(fakeHome, ".claude-personal"), ROUTER_PROFILE2_LABEL: "Personal",
   ROUTER_SEAT_USD: "18",
+  // El recorrido base comprueba los importes en $ (flag encendido); un servidor extra con el flag apagado comprueba que no aparece ninguno.
+  ROUTER_SHOW_USD: "1",
   // La config activa el warehouse del monitor por defecto; el recorrido base comprueba el panel sin él (los extras lo activan aparte).
   ROUTER_MONITOR_WAREHOUSE: "0"
 };
@@ -160,7 +163,7 @@ try {
 
   await waitText("Esperando tu respuesta en la terminal");
   await waitText("2 de 2 completados");
-  await waitText("Si todo fuera Opus");
+  await waitText("Cuota evitada est");
   const detail = await page.$eval(".detail", (el) => el.innerText);
   for (const t of ["Retoma el trabajo de ayer en el módulo de pagos", "Orquestador (Opus)", "Programador (Sonnet)", "Asistente (Haiku)", "Sí, ahora", "Despliega y avisa al equipo", "Arreglar el cálculo de IVA", "Tokens por tipo"]) {
     if (!detail.includes(t)) fail(`Falta "${t}" en el panel Detalle:\n${detail}`);
@@ -393,8 +396,8 @@ try {
     await page.$$eval(".qprofile details", (els) => els.forEach((e) => { e.open = true; }));
     const [sTrab, sPers] = [await block("trabajo", ".savings:not(.shadow-sum)"), await block("personal", ".savings:not(.shadow-sum)")];
     const [shTrab, shPers] = [await block("trabajo", ".shadow-sum"), await block("personal", ".shadow-sum")];
-    if (!/· 1 ejec\.$/m.test(sPers) || !sPers.includes("6,00 $ de 10,00 $") || !sPers.includes("Ahorro vs solo Opus")) fail(`Ahorro personal incorrecto:\n${sPers}`);
-    if (sTrab.includes("6,00 $ de 10,00 $")) fail(`El ahorro de trabajo ha absorbido el personal:\n${sTrab}`);
+    if (!/· 1 ejec\.$/m.test(sPers) || !sPers.includes("2,5 M tok · 1 ejec.") || !sPers.includes("≈ 40 %") || !sPers.includes("Cuota evitada est")) fail(`Ahorro personal incorrecto:\n${sPers}`);
+    if (sTrab.includes("2,5 M tok · 1 ejec.")) fail(`El ahorro de trabajo ha absorbido el personal:\n${sTrab}`);
     if (sTrab === sPers) fail("Ahorro idéntico en las dos cuentas: no están separados");
     if (!shPers.includes("(2/2)") || !shPers.includes("100 %")) fail(`Sombra personal incorrecta:\n${shPers}`);
     if (!shTrab.includes("(1/2)") || !shTrab.includes("50 %") || !shTrab.includes("1 fallo")) fail(`Sombra de trabajo incorrecta:\n${shTrab}`);
@@ -439,10 +442,10 @@ try {
       return false;
     }, { timeout: 10_000, polling: 250 }).catch(async () => fail(`No se selecciona final-1. sel=${await page.$$eval(".runs button.sel .rtask", (e) => e.map((x) => x.textContent))}`));
     // Y a que el archivo se haya leído entero (si se eligió a medias, la escena aún no trae el resumen).
-    await page.waitForFunction(() => document.querySelector(".card")?.innerText.includes("2 encargos · 4,50 $"), { timeout: 10_000 }).catch(() => {});
+    await page.waitForFunction(() => document.querySelector(".card")?.innerText.includes("2 encargos · 2,3 M tok"), { timeout: 10_000 }).catch(() => {});
     await page.evaluate(() => new Promise((r) => setTimeout(r, 200)));
     const card = await page.$eval(".card", (el) => el.innerText);
-    for (const x of ["Sonnet 5.5 · 1 encargo · 3,00 $ · 1,1 M tok", "Haiku 5.5 · 1 encargo · 0,10 $ · 1 M tok", "2 encargos · 4,50 $ · 2,3 M tok · 3 min 10 s", "GASTO", "USO", "CONTEXTO", "75 % · 189,3 k / 250 k"]) {
+    for (const x of ["Sonnet 5.5 · 1 encargo · 1,1 M tok · 3,00 $", "Haiku 5.5 · 1 encargo · 1 M tok · 0,10 $", "2 encargos · 2,3 M tok · 4,50 $ · 3 min 10 s", "GASTO API", "USO", "CONTEXTO", "75 % · 189,3 k / 250 k"]) {
       if (!card.includes(x)) fail(`Falta "${x}" en la escena terminada:\n${card}`);
     }
     if (process.env.E2E_SHOT_SCENE) await (await page.$(".card")).screenshot({ path: process.env.E2E_SHOT_SCENE });
@@ -630,6 +633,21 @@ try {
     if (missing.includes("Rendimiento del seat")) fail("Sin monitor no debe haber rendimiento del seat");
     await p3.close();
     console.log("✓ consumo sin claude-monitor: aviso discreto");
+
+    // Con ROUTER_SHOW_USD apagado (el valor por defecto) no aparece ningún importe en dólares en toda la página.
+    const url4 = await startExtra(join(ROOT, "pruebas/servidor-consumo.mjs"), { CONSUMO_WAREHOUSE_DIR: join(home, "wh"), ROUTER_SHOW_USD: "0" }, PORT + 3);
+    const p4 = await browser.newPage();
+    await p4.setViewport({ width: 1280, height: 900 });
+    await p4.goto(url4, { waitUntil: "networkidle0" });
+    await p4.waitForFunction(() => document.querySelector(".consumo")?.innerText.includes("Este mes"), { timeout: 15_000 })
+      .catch(async () => fail(`Sin periodos en Consumo con el flag apagado:\n${await p4.$eval(".consumo", (e) => e.innerText)}`));
+    const noUsd = await p4.evaluate(() => document.body.innerText);
+    if (noUsd.includes("$")) fail(`Aparece un importe en $ con ROUTER_SHOW_USD apagado:\n${noUsd}`);
+    if (noUsd.includes("Rendimiento del seat")) fail("«Rendimiento del seat» (API vs seat, en $) con el flag apagado");
+    if (!/\d tok/.test(noUsd)) fail("Sin tokens fresh en Consumo con el flag apagado");
+    if (process.env.E2E_SHOT_SIN_USD) await p4.screenshot({ path: process.env.E2E_SHOT_SIN_USD, fullPage: true });
+    await p4.close();
+    console.log("✓ flag de dólares apagado: ningún $ en la página");
   }
 
   // 8. A 390 px el detalle no desborda la página.

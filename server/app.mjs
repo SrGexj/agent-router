@@ -59,7 +59,7 @@ const sameOriginGuard = (accessToken) => (req, res, next) => {
   next();
 };
 
-export function createApp({ store, monitor = null, profileLabels = {}, now = Date.now, accessToken = null }) {
+export function createApp({ store, monitor = null, profileLabels = {}, now = Date.now, accessToken = null, showUsd = false }) {
   const app = express();
   if (accessToken) app.use(accessMiddleware(accessToken));
   app.get("/health", (_req, res) => res.json({ ok: true }));
@@ -95,6 +95,7 @@ export function createApp({ store, monitor = null, profileLabels = {}, now = Dat
   app.get("/api/profiles", (_req, res) => res.json({ labels: profileLabels }));
 
   // Ajustes que el dashboard necesita de la configuración del servidor.
+  app.get("/api/config", (_req, res) => res.json({ showUsd }));
 
   app.get("/api/quota", async (_req, res) => {
     res.json({ quotas: await store.latestQuotas() });
@@ -117,9 +118,9 @@ export function createApp({ store, monitor = null, profileLabels = {}, now = Dat
   return app;
 }
 
-export async function startServer({ store, host, port, monitor = null, profileLabels = {}, now = Date.now, accessToken = null }) {
+export async function startServer({ store, host, port, monitor = null, profileLabels = {}, now = Date.now, accessToken = null, showUsd = false }) {
   await mkdir(store.runsDir, { recursive: true });
-  const app = createApp({ store, monitor, profileLabels, now, accessToken });
+  const app = createApp({ store, monitor, profileLabels, now, accessToken, showUsd });
   const server = createServer(app);
   const wss = new WebSocketServer({ noServer: true });
   // El upgrade no pasa por Express: se aplica aquí la misma comprobación (cookie o acceso local).

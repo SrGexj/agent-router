@@ -4,6 +4,7 @@ import { boxFaces, isoCircle, iso, bezierPoint, bezierPath, easeInOut, shadowLin
 import { workerView } from "../../../src/core/view.mjs";
 import { spendShare, tokenShare, isWaiting, costBreakdown } from "../../../src/core/details.mjs";
 import { runContext, runBusy, contextAdvice } from "../../../src/core/compaction.mjs";
+import { showUsd } from "../flags.js";
 import { fmtDuration, fmtCost, fmtTokens, usageTitle, layaNode, orchestratorSub, ownTypes, spendPending, workerSub } from "../captions.js";
 import { VB, N, WORKERS, SIDE, EDGES } from "./layout.js";
 import { directEditsLine } from "../../../src/core/delegar.mjs";
@@ -190,7 +191,7 @@ export default function Scene({ run, phase, now, packets }) {
   const share = spendShare(run);
   const uso = tokenShare(run);
   const spend = costBreakdown(run).hasData ? costBreakdown(run).total : null;
-  const usoTotal = uso ? uso.tokens.opus + uso.tokens.sonnet + uso.tokens.haiku : 0;
+  const usoFresh = uso ? uso.fresh.opus + uso.fresh.sonnet + uso.fresh.haiku : 0;
   const ctx = runContext(run);
   const advice = ctx ? contextAdvice(ctx.pct, runBusy(run, now), ctx.relevo) : null;
   const manual = run?.mode === "manual";
@@ -266,16 +267,14 @@ export default function Scene({ run, phase, now, packets }) {
         <Label x={N.orq.x} y={N.orq.y + 76}><Pill dot={orqPill.dot}>{orqPill.text}</Pill></Label>
         {orqSub && <Label x={N.orq.x} y={N.orq.y + 98} className="sub orq-sub">{orqSub}</Label>}
         <div className="split" style={{ left: pctX(N.orq.x), top: pctY(N.orq.y + 98 + (orqSub ? 22 : 0)) }}>
-          <div className="gauge" title={share ? "Reparto del gasto real en dólares (precios API), orquestador incluido" : "Sin datos de uso todavía"}>
-            <div className="gauge-head"><span className="gauge-cap">gasto</span><b>{spend != null ? fmtCost(spend) : spendNote ? "…" : "—"}</b></div>
+          <div className="gauge" title={uso ? usageTitle(uso) : "Sin datos de uso todavía"}>
+            <div className="gauge-head"><span className="gauge-cap">uso</span><b>{uso ? fmtTokens(usoFresh) : spendNote ? "…" : "—"}</b></div>
             <Bar share={share} />
             {spendNote ? <div className="gauge-note">{spendNote}</div> : <Legend share={share} />}
           </div>
-          {uso && (
-            <div className="gauge" title={usageTitle(uso)}>
-              <div className="gauge-head"><span className="gauge-cap">uso</span><b>{fmtTokens(usoTotal)}</b></div>
-              <Bar share={uso} />
-              <Legend share={uso} />
+          {showUsd() && spend != null && (
+            <div className="gauge" title="Equivalente en API (precios de pricing.mjs), orquestador incluido. Con suscripción no se paga por token.">
+              <div className="gauge-head"><span className="gauge-cap">gasto API</span><b>{fmtCost(spend)}</b></div>
             </div>
           )}
           {ctx && (

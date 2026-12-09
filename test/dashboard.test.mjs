@@ -4,9 +4,11 @@ import { derivePhase, PHASES } from "../src/core/view.mjs";
 import { packetsFor, truncate } from "../dashboard/src/packets.js";
 import { captionFor, fmtDuration, summaryLine, orchestratorSub, workerSub, layaNode, spendPending, spendLabels, ownTypes, orchestratorName, routeName } from "../dashboard/src/captions.js";
 import { spendShare } from "../src/core/details.mjs";
+import { setShowUsd } from "../dashboard/src/flags.js";
 import { DEMO_EVENTS, DEMO_LENGTH, demoRunAt, phaseSpans } from "../dashboard/src/demo.js";
 import { iso, boxFaces, bezierPoint, shadowLink, LAYA } from "../dashboard/src/scene/geometry.js";
 
+const withUsd = (fn) => { setShowUsd(true); try { return fn(); } finally { setShowUsd(false); } };
 const start = { type: "run_start", runId: "r", task: "Añade validación al formulario de registro", mode: "orquestado", model: "opus", cwd: "/", t: 0 };
 
 describe("packetsFor", () => {
@@ -76,7 +78,8 @@ describe("captionFor", () => {
       { type: "usage", costUsd: 0.864, byModel: {}, t: 2 },
       { type: "run_end", exitCode: 0, t: 134_000 }
     ]);
-    expect(captionFor("entrega", run, 0)).toEqual({ title: "Terminada", text: "1 encargo · 0,86 $ · 2 min 14 s", tone: "normal" });
+    expect(captionFor("entrega", run, 0)).toEqual({ title: "Terminada", text: "1 encargo · 2 min 14 s", tone: "normal" }); // flag apagado: sin $
+    withUsd(() => expect(captionFor("entrega", run, 0).text).toBe("1 encargo · 0,86 $ · 2 min 14 s"));
   });
 
   it("límite y fallo en tono de error", () => {
@@ -178,7 +181,8 @@ describe("resumen final de una ejecución", () => {
 
   it("summaryLine junta encargos, coste, tokens y duración", () => {
     const run = full([{ type: "run_end", exitCode: 0, t: 190_000 }]);
-    expect(summaryLine(run, 0)).toBe("2 encargos · 4,50 $ · 2,3 M tok · 3 min 10 s");
+    expect(summaryLine(run, 0)).toBe("2 encargos · 2,3 M tok · 3 min 10 s");
+    withUsd(() => expect(summaryLine(run, 0)).toBe("2 encargos · 2,3 M tok · 4,50 $ · 3 min 10 s"));
   });
 
   it("sin datos de uso omite coste y tokens; con datos incompletos añade parcial", () => {
@@ -193,16 +197,17 @@ describe("resumen final de una ejecución", () => {
       { type: "task_end", taskId: "b", status: "completed", summary: "", t: 5 },
       { type: "run_end", exitCode: 0, t: 6000 }
     ]);
-    expect(summaryLine(partial, 0)).toBe("2 encargos · 2,00 $ · 1 M tok · parcial · 6 s");
+    expect(summaryLine(partial, 0)).toBe("2 encargos · 1 M tok · parcial · 6 s");
+    withUsd(() => expect(summaryLine(partial, 0)).toBe("2 encargos · 1 M tok · 2,00 $ · parcial · 6 s"));
   });
 
   it("el caption de una ejecución terminada lleva el resumen; cancelada y fallida con su título", () => {
     const ok = full([{ type: "run_end", exitCode: 0, t: 190_000 }]);
-    expect(captionFor("entrega", ok, 0)).toMatchObject({ title: "Terminada", text: "2 encargos · 4,50 $ · 2,3 M tok · 3 min 10 s" });
+    expect(captionFor("entrega", ok, 0)).toMatchObject({ title: "Terminada", text: "2 encargos · 2,3 M tok · 3 min 10 s" });
     const cancelled = full([{ type: "run_end", exitCode: 130, status: "cancelled", t: 190_000 }]);
-    expect(captionFor("fallo", cancelled, 0)).toMatchObject({ title: "Cancelada", text: "2 encargos · 4,50 $ · 2,3 M tok · 3 min 10 s", tone: "error" });
+    expect(captionFor("fallo", cancelled, 0)).toMatchObject({ title: "Cancelada", text: "2 encargos · 2,3 M tok · 3 min 10 s", tone: "error" });
     const failed = full([{ type: "error", kind: "api", message: "Overloaded", t: 6000 }, { type: "run_end", exitCode: 1, t: 190_000 }]);
-    expect(captionFor("fallo", failed, 0)).toMatchObject({ title: "Falló", text: "2 encargos · 4,50 $ · 2,3 M tok · 3 min 10 s. Overloaded" });
+    expect(captionFor("fallo", failed, 0)).toMatchObject({ title: "Falló", text: "2 encargos · 2,3 M tok · 3 min 10 s. Overloaded" });
   });
 
   it("orchestratorSub: solo el modelo del orquestador; null sin datos", () => {
@@ -248,7 +253,8 @@ describe("resumen final de una ejecución", () => {
       { type: "task_start", taskId: "c", agent: "consultor", description: "", prompt: "", t: 1 },
       { type: "task_model", taskId: "c", model: "claude-opus-5-5", t: 2 },
       { type: "task_usage", taskId: "c", snapshot: true, byModel: { "claude-opus-5-5": { input: 1_000_000, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0 } }, t: 3 }]);
-    expect(workerSub(run, "consultor", "Opus")).toMatch(/^Opus 5\.5 · 1 encargo · \d+,\d\d \$ · 1 M tok$/);
+    expect(workerSub(run, "consultor", "Opus")).toBe("Opus 5.5 · 1 encargo · 1 M tok");
+    withUsd(() => expect(workerSub(run, "consultor", "Opus")).toMatch(/^Opus 5\.5 · 1 encargo · 1 M tok · \d+,\d\d \$$/));
     expect(workerSub(reduceEvents([start]), "consultor", "Opus")).toBe("Opus · sin encargos");
   });
 
@@ -263,8 +269,12 @@ describe("resumen final de una ejecución", () => {
 
   it("workerSub: encargos, coste y tokens por trabajador; también en curso", () => {
     const run = full([{ type: "run_end", exitCode: 0, t: 190_000 }]);
-    expect(workerSub(run, "programador", "Sonnet")).toBe("Sonnet 5.5 · 1 encargo · 3,00 $ · 1,1 M tok");
-    expect(workerSub(run, "asistente", "Haiku")).toBe("Haiku 5.5 · 1 encargo · 0,10 $ · 1 M tok");
+    expect(workerSub(run, "programador", "Sonnet")).toBe("Sonnet 5.5 · 1 encargo · 1,1 M tok");
+    expect(workerSub(run, "asistente", "Haiku")).toBe("Haiku 5.5 · 1 encargo · 1 M tok");
+    withUsd(() => {
+      expect(workerSub(run, "programador", "Sonnet")).toBe("Sonnet 5.5 · 1 encargo · 1,1 M tok · 3,00 $");
+      expect(workerSub(run, "asistente", "Haiku")).toBe("Haiku 5.5 · 1 encargo · 1 M tok · 0,10 $");
+    });
     expect(workerSub(reduceEvents([start]), "asistente", "Haiku")).toBe("Haiku · sin encargos");
     expect(workerSub(null, "asistente", "Haiku")).toBe("Haiku · sin encargos");
     expect(workerSub(full([{ type: "run_end", exitCode: 0, t: 6000 }]), "asistente", "Haiku")).toMatch(/^Haiku 5\.5/);

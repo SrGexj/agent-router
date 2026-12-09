@@ -97,8 +97,8 @@ describe("aggregateSavings", () => {
 });
 
 describe("spendShare", () => {
-  it("reparte el gasto real incluyendo al orquestador", () => {
-    expect(spendShare(full())).toEqual({ opus: 31, sonnet: 67, haiku: 2 });
+  it("reparte el uso real en tokens fresh (no en dólares), orquestador incluido", () => {
+    expect(spendShare(full())).toEqual({ opus: 7, sonnet: 49, haiku: 44 });
   });
   it("sin usage no inventa un reparto por número de encargos", () => {
     expect(spendShare(mkRun([task("programador", null, undefined)]))).toBeNull();
@@ -525,18 +525,18 @@ describe("gasto por modelo real, no por rol", () => {
   it("un Explore en Opus suma a Opus, no a Sonnet", () => {
     const r = mkRun([explore({ "claude-opus-5-5": u(M) }), task("programador", "claude-sonnet-5-5", { "claude-sonnet-5-5": u(M) })], { orchestratorUsage: orch });
     expect(spendByFamily(r)).toEqual({ opus: 8, sonnet: 2, haiku: 0 });
-    expect(spendShare(r)).toEqual({ opus: 80, sonnet: 20, haiku: 0 });
+    expect(spendShare(r)).toEqual({ opus: 67, sonnet: 33, haiku: 0 });
   });
   it("general-purpose en Sonnet suma a Sonnet", () => {
     const r = mkRun([task("propio", "claude-sonnet-5-5", { "claude-sonnet-5-5": u(M) }, { agent: "general-purpose" })], { orchestratorUsage: orch });
-    expect(spendShare(r)).toEqual({ opus: 67, sonnet: 33, haiku: 0 });
+    expect(spendShare(r)).toEqual({ opus: 50, sonnet: 50, haiku: 0 });
   });
   it("un rol con modelo distinto al esperado respeta el modelo real", () => {
     const r = mkRun([task("programador", "claude-opus-5-5", { "claude-opus-5-5": u(M) })], { orchestratorUsage: orch });
     expect(spendShare(r)).toEqual({ opus: 100, sonnet: 0, haiku: 0 });
   });
   it("asistente y programador en su modelo suman a su barra", () => {
-    expect(spendShare(full())).toEqual({ opus: 31, sonnet: 67, haiku: 2 });
+    expect(spendShare(full())).toEqual({ opus: 7, sonnet: 49, haiku: 44 });
   });
   it("el desglose por rol separa los subagentes propios", () => {
     const r = mkRun([explore({ "claude-opus-5-5": u(M) })], { orchestratorUsage: orch });
@@ -590,9 +590,9 @@ describe("tokensByFamily y tokenShare (uso)", () => {
   });
   it("reparte en % que suman 100 e incluye absolutos", () => {
     const s = tokenShare(run());
-    expect(s).toMatchObject({ opus: 47, sonnet: 52, haiku: 1 });
+    expect(s).toMatchObject({ opus: 58, sonnet: 38, haiku: 4 }); // por fresh: 300 / 200 / 20
     expect(s.opus + s.sonnet + s.haiku).toBe(100);
-    expect(s.tokens).toEqual({ opus: 900, sonnet: 1000, haiku: 20 });
+    expect(s.total).toEqual({ opus: 900, sonnet: 1000, haiku: 20 });
     expect(s.fresh).toEqual({ opus: 300, sonnet: 200, haiku: 20 });
   });
   it("un Explore en Opus cuenta como Opus; sin usage devuelve null", () => {
@@ -601,10 +601,49 @@ describe("tokensByFamily y tokenShare (uso)", () => {
     expect(tokenShare(mkRun([task("programador", null, undefined)]))).toBeNull();
     expect(tokenShare(null)).toBeNull();
   });
-  it("usageTitle muestra totales y nuevos por modelo", () => {
-    const t = usageTitle({ tokens: { opus: 1500, sonnet: 2000, haiku: 5 }, fresh: { opus: 300, sonnet: 200, haiku: 5 } });
-    expect(t).toContain("Opus 1,5 k (nuevos 300)");
-    expect(t).toContain("Sonnet 2 k (nuevos 200)");
-    expect(t).toContain("Haiku 5 (nuevos 5)");
+  it("usageTitle: fresh como cifra principal y total (con caché leída) aparte", () => {
+    const t = usageTitle({ total: { opus: 1500, sonnet: 2000, haiku: 5 }, fresh: { opus: 300, sonnet: 200, haiku: 5 } });
+    expect(t).toContain("Opus 300 (total 1,5 k)");
+    expect(t).toContain("Sonnet 200 (total 2 k)");
+    expect(t).toContain("Haiku 5 (total 5)");
+  });
+});
+
+describe("tokens fresh como cifra principal (sin cacheRead)", () => {
+  const withCache = () => mkRun([task("programador", "claude-sonnet-5-5", { "claude-sonnet-5-5": u(100, 50, 9000, 30, 20) })], { orchestratorUsage: { "claude-opus-5-5": u(10, 10, 5000, 5, 5) } });
+  it("costBreakdown.tokens y runTotals.tokens no cuentan cacheRead; tokenTypes sí lo muestra", () => {
+    const b = costBreakdown(withCache());
+    expect(b.tokens).toBe(200 + 30);
+    expect(b.programador.tokens).toBe(200);
+    expect(b.tokenTypes.cacheRead).toBe(14_000);
+    expect(runTotals(withCache(), 0).tokens).toBe(230);
+  });
+  it("taskRows.tokens también es fresh", () => {
+    expect(taskRows(withCache(), 0)[0].tokens).toBe(200);
+  });
+});
+
+describe("cuota evitada estimada: modelos sin precio no inflan el porcentaje", () => {
+  it("savingsPct de una ejecución con todo precio no cambia", () => {
+    expect(costBreakdown(full()).savingsPct).toBeCloseTo((6.9 / 11.4) * 100);
+  });
+  it("un modelo sin precio se excluye del equivalente Opus y se señala", () => {
+    const base = costBreakdown(full());
+    const r = full();
+    r.tasks.t9 = task("propio", "modelo-raro-9", { "modelo-raro-9": u(10 * M) });
+    r.taskOrder.push("t9");
+    const b = costBreakdown(r);
+    expect(b.savingsPct).toBeCloseTo(base.savingsPct, 9);
+    expect(b.opusEquivalentUsd).toBeCloseTo(base.opusEquivalentUsd, 9);
+    expect(b.savingsExcluded).toEqual(["modelo-raro-9"]);
+    expect(base.savingsExcluded).toEqual([]);
+  });
+  it("aggregateSavings propaga los excluidos sin inflar", () => {
+    const r = full();
+    r.tasks.t9 = task("propio", "modelo-raro-9", { "modelo-raro-9": u(10 * M) });
+    r.taskOrder.push("t9");
+    const a = aggregateSavings([r, full()]);
+    expect(a.savingsPct).toBeCloseTo((6.9 / 11.4) * 100, 9);
+    expect(a.excluded).toEqual(["modelo-raro-9"]);
   });
 });

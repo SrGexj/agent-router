@@ -152,10 +152,10 @@ describe("coste de la compactación", () => {
     expect(s.auto).toBe(1);
     expect(s.manual).toBe(1);
     expect(s.costUsd).toBeCloseTo(2 * each, 10);
-    expect(s.tokens).toBe(2 * (900000 + 3000));
+    expect(s.tokens).toBe(2 * 3000); // fresh: la lectura de caché (900000) no cuenta
     expect(s.pct).toBeCloseTo((2 * each) / (10 + 2 * each) * 100, 10);
     expect(s.items).toHaveLength(2);
-    expect(s.items[0]).toMatchObject({ id: "b1", costUsd: each, tokens: 903000 });
+    expect(s.items[0]).toMatchObject({ id: "b1", costUsd: each, tokens: 3000 });
   });
   it("sin compactaciones, null; con gasto 0 el porcentaje es 100 y sin coste conocido null", () => {
     expect(summarizeCompactions([], 5)).toBeNull();

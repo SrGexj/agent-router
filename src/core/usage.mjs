@@ -4,6 +4,22 @@ import { addUsage, emptyUsage } from "./pricing.mjs";
 
 const SYNTHETIC = "<synthetic>";
 
+// Métrica estándar de volumen ("fresh"): input + output + escritura de caché (5 min + 1 h), SIN lectura de caché.
+// Acepta un usage normalizado (emptyUsage/addUsage), el crudo snake_case de la API o el camelCase del stream (modelUsage).
+// No se ha verificado si la lectura de caché consume cuota igual en el plan Pro: por eso se separa.
+const CAMEL = { inputTokens: "input_tokens", outputTokens: "output_tokens", cacheReadInputTokens: "cache_read_input_tokens", cacheCreationInputTokens: "cache_creation_input_tokens" };
+export function normalizeUsage(u) {
+  if (!u || typeof u !== "object") return emptyUsage();
+  if ("input" in u || "output" in u || "cacheWrite5m" in u || "cacheWrite1h" in u || "cacheRead" in u) return addUsage(emptyUsage(), { input: 0, output: 0, ...u });
+  const snake = { ...u };
+  for (const [camel, key] of Object.entries(CAMEL)) if (camel in u && !(key in u)) snake[key] = u[camel];
+  return addUsage(emptyUsage(), snake);
+}
+export const freshTokens = (u) => {
+  const n = normalizeUsage(u);
+  return n.input + n.output + n.cacheWrite5m + n.cacheWrite1h;
+};
+
 // sidechain:false descarta lo del subagente (transcript principal); true acepta todo (transcript de subagente).
 export function usageFromTranscript(text, { sidechain = false } = {}) {
   const byId = new Map();

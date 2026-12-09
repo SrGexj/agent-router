@@ -12,6 +12,6 @@ const monitor = createMonitorSource({
   seatUsdMonth: config.consumo.seatUsdMonth, profiles: discoverProfiles(config.userHome, [config.profiles.second?.dir]),
   warehouseDir: process.env.CONSUMO_WAREHOUSE_DIR, timeoutMs: 60_000
 });
-const srv = await startServer({ store: createStore({ runsDir: config.runsDir }), host: config.host, port: config.port, monitor, profileLabels: config.profileLabels });
+const srv = await startServer({ store: createStore({ runsDir: config.runsDir }), host: config.host, port: config.port, monitor, profileLabels: config.profileLabels, showUsd: config.showUsd });
 console.log(`Agent Router: http://${config.host}:${srv.port}`);
 process.on("SIGTERM", async () => { await srv.close(); process.exit(0); });

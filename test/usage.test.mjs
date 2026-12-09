@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { usageFromTranscript, advanceUsage, startUsage } from "../src/core/usage.mjs";
+import { usageFromTranscript, advanceUsage, startUsage, freshTokens } from "../src/core/usage.mjs";
+import { addUsage, emptyUsage } from "../src/core/pricing.mjs";
 
 const line = (o) => JSON.stringify(o);
 const asst = (id, model, usage, extra = {}) => line({ type: "assistant", message: { id, model, usage }, ...extra });
@@ -113,5 +114,25 @@ describe("advanceUsage: lectura incremental idéntica a leer todo", () => {
     expect(JSON.stringify(r.state).length).toBeLessThan(10_000);
     expect(JSON.parse(JSON.stringify(r.state))).toEqual(r.state);
     expect(r.state.offset).toBe(5 + Buffer.byteLength(text));
+  });
+});
+
+describe("freshTokens: input + output + cacheWrite(5m+1h), sin cacheRead", () => {
+  it("usage normalizado (emptyUsage/addUsage)", () => {
+    const n = addUsage(emptyUsage(), u(10, 5, { cache_read_input_tokens: 1000, cache_creation: { ephemeral_5m_input_tokens: 7, ephemeral_1h_input_tokens: 3 } }));
+    expect(freshTokens(n)).toBe(10 + 5 + 7 + 3);
+    expect(freshTokens(emptyUsage())).toBe(0);
+  });
+  it("crudo snake_case de la API: con desglose de caché y con el total antiguo", () => {
+    expect(freshTokens(u(10, 5, { cache_read_input_tokens: 1000, cache_creation: { ephemeral_5m_input_tokens: 7, ephemeral_1h_input_tokens: 3 } }))).toBe(25);
+    expect(freshTokens(u(10, 5, { cache_read_input_tokens: 1000, cache_creation_input_tokens: 9 }))).toBe(24);
+  });
+  it("crudo camelCase (modelUsage del stream)", () => {
+    expect(freshTokens({ inputTokens: 10, outputTokens: 5, cacheReadInputTokens: 1000, cacheCreationInputTokens: 9 })).toBe(24);
+  });
+  it("nulo o vacío: 0", () => {
+    expect(freshTokens(null)).toBe(0);
+    expect(freshTokens(undefined)).toBe(0);
+    expect(freshTokens({})).toBe(0);
   });
 });

@@ -4,7 +4,7 @@
 
 import { sanitizePrompt } from "./classifier.mjs";
 import { isDirectEdit } from "./delegar.mjs";
-import { totalTokens } from "./pricing.mjs";
+import { freshTokens } from "./usage.mjs";
 
 const AGENT_TOOLS = new Set(["Agent", "Task"]);
 const WAIT_TOOLS = new Set(["AskUserQuestion", "ExitPlanMode"]);
@@ -120,9 +120,9 @@ const endFields = ({ quota, mainModel, usage }) => ({
   ...(usage && Object.keys(usage.byModel ?? {}).length > 0 && { byModel: usage.byModel })
 });
 
-// Tokens de un encargo sumando todos los modelos de su transcript; null sin datos o con suma 0.
+// Tokens fresh (sin lectura de caché) de un encargo sumando todos los modelos de su transcript; null sin datos o con suma 0.
 const agentTokens = (usage) => {
-  const n = Object.values(usage?.byModel ?? {}).reduce((acc, u) => acc + totalTokens(u), 0);
+  const n = Object.values(usage?.byModel ?? {}).reduce((acc, u) => acc + freshTokens(u), 0);
   return n > 0 ? n : null;
 };
 

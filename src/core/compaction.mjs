@@ -1,6 +1,7 @@
 // Compactaciones de contexto: detección en el transcript, coste estimado y aviso antes de que haga falta compactar.
 // Puro y sin dependencias de Node: lo usan los hooks, el reducer y el dashboard.
-import { addUsage, costOf, emptyUsage, totalTokens } from "./pricing.mjs";
+import { addUsage, costOf, emptyUsage } from "./pricing.mjs";
+import { freshTokens } from "./usage.mjs";
 
 // --- Umbrales (un solo sitio) ---
 export const CONTEXT_WARN = 0.8;
@@ -137,7 +138,7 @@ export const compactionCost = (rec) => costOf(rec.model, compactionUsage(rec));
 // `restUsd`: gasto de la sesión sin las compactaciones. El % se mide sobre restUsd + coste de las compactaciones.
 export function summarizeCompactions(records, restUsd = 0) {
   if (!records?.length) return null;
-  const items = records.map((r) => ({ ...r, tokens: totalTokens(compactionUsage(r)), costUsd: compactionCost(r) }));
+  const items = records.map((r) => ({ ...r, tokens: freshTokens(compactionUsage(r)), costUsd: compactionCost(r) }));
   const known = items.filter((i) => i.costUsd != null);
   const costUsd = known.reduce((a, i) => a + i.costUsd, 0);
   const whole = restUsd + costUsd;

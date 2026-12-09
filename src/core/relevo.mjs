@@ -21,6 +21,20 @@ export function decideRelevo({ tokens, threshold, asked, path }) {
   return relevoPrompt(path, threshold);
 }
 
+// Caché de prompt fría: pasó más de un TTL sin actividad de la sesión (último UserPromptSubmit/Stop), el siguiente turno
+// paga el contexto entero otra vez. Si el contexto es grande, se pide dejar el estado guardado y /clear.
+export const COLD_CACHE_MIN_TOKENS = 30_000;
+
+export const cacheFriaPrompt = (idleMs) =>
+  `Caché fría (${Math.round(idleMs / 60_000)} min sin actividad): relanzar este contexto cuesta entero. Guarda ya el estado en memoria o RELEVO.md y sugiere /clear al usuario.`;
+
+// Una vez por periodo frío (asked), con dato de actividad y de contexto, y sin RELEVO.md ya escrito: aviso o null.
+export function decideCacheFria({ lastActivity, now, ttlMs, tokens, asked, hasRelevo, minTokens = COLD_CACHE_MIN_TOKENS }) {
+  if (asked || hasRelevo || !(lastActivity > 0) || !(tokens >= minTokens)) return null;
+  const idle = now - lastActivity;
+  return idle > ttlMs ? cacheFriaPrompt(idle) : null;
+}
+
 // Subagentes que siguen corriendo cuando se hace /clear. /clear no los para y su informe llega a la sesión nueva, pero el
 // session_id cambia: se localizan por cwd + perfil en los runs recientes (más nuevo primero; cada mensaje abre uno).
 // Un subagente cuenta como vivo si su último task_start/task_end (en cualquier run) es un arranque y tuvo actividad hace

@@ -182,6 +182,7 @@ Solo `src/config.mjs` lee variables de entorno. El resto del código recibe la c
 | `ROUTER_MAX_BUDGET_USD` | sin tope | Tope de gasto por ejecución. |
 | `CLAUDE_BIN` | `claude` | Binario de Claude Code. |
 | `ROUTER_RELEVO_TOKENS` | `150000` | Contexto (tokens) de la sesión principal a partir del cual el orquestador escribe `RELEVO.md` en la raíz del proyecto (Hecho / No hecho / Pendiente / Decisiones / Contexto mínimo) y te pide teclear `/clear`; un hook `SessionStart` (`clear` y `startup`) inyecta `RELEVO.md` y el `MEMORY.md` del proyecto, y la sesión vuelca el resumen a memoria y borra `RELEVO.md` (el hook no lo borra). Conviene añadir `RELEVO.md` al `.gitignore` de tus proyectos. La statusline y el dashboard muestran «relevo». |
+| `ROUTER_CACHE_TTL_MS` | `3600000` | Inactividad (ms) tras la que la caché de prompt de la sesión principal se da por fría. Con contexto de 30k tokens o más, el hook `UserPromptSubmit` pide guardar el estado en memoria o `RELEVO.md` y sugerir `/clear` (una vez por periodo frío; no avisa si ya existe `RELEVO.md`). |
 | `ROUTER_SEAT_USD` | sin definir | Precio mensual de tu plan. Solo se usa con `ROUTER_SHOW_USD=1`: sin él no se muestra «Rendimiento del seat». |
 | `ROUTER_SHOW_USD` | `0` | Con `1` el dashboard muestra también importes en $ (equivalente a tarifa de API). Apagado, la UI habla solo de tokens. |
 | `ROUTER_MONITOR_BIN` | `claude-monitor` | Ruta de claude-monitor. El instalador fija la ruta absoluta si la encuentra. |

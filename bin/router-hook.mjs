@@ -20,7 +20,7 @@ import { blockEvent, decideBlock, denyOutput } from "../src/core/block-agents.mj
 import { createLayaClassifier } from "../src/core/classifier.mjs";
 import { routeAgent } from "../src/core/laya-routing.mjs";
 import { collectPending, formatPending } from "../src/core/pending.mjs";
-import { decideRelevo, memoryIndexPath, relevoPath, relevoStartupContext, runningSubagents, SUBAGENT_MAX_AGE_MS } from "../src/core/relevo.mjs";
+import { decideRelevo, decideCacheFria, memoryIndexPath, relevoPath, relevoStartupContext, runningSubagents, SUBAGENT_MAX_AGE_MS } from "../src/core/relevo.mjs";
 import { DIRECT_EDIT_WARNING, isDirectEdit } from "../src/core/delegar.mjs";
 import { launchTelemetryFlush } from "../src/core/telemetry-flush.mjs";
 
@@ -163,13 +163,30 @@ async function onSessionClearOrStartup(payload, store, now) {
 }
 
 // UserPromptSubmit: una vez por sesión, al pasar el umbral de contexto (dato de la statusline), pide el relevo.
-async function onRelevoCheck(payload, sessions, flags) {
-  if (flags.relevoAsked) return;
+// Si no, y la caché de prompt está fría (más de cacheTtlMs desde la última actividad), pide guardar el estado.
+// Solo un aviso por mensaje (un único JSON en stdout). Anota además la actividad para el siguiente.
+async function onRelevoCheck(payload, sessions, flags, now) {
   const context = await sessions.loadContext(payload.session_id);
-  const text = decideRelevo({ tokens: context?.tokens, threshold: config.relevoTokens, asked: false, path: relevoPath({ cwd: payload.cwd }) });
-  if (!text) return;
-  await sessions.saveFlags(payload.session_id, { ...flags, relevoAsked: true });
-  additionalContext("UserPromptSubmit", text);
+  const path = relevoPath({ cwd: payload.cwd });
+  const next = { ...flags };
+  let text = flags.relevoAsked ? null : decideRelevo({ tokens: context?.tokens, threshold: config.relevoTokens, asked: false, path });
+  if (text) next.relevoAsked = true;
+  let cold = null;
+  if (!text) {
+    const hasRelevo = await stat(path).then(() => true, () => false);
+    cold = decideCacheFria({ lastActivity: flags.lastActivity, now, ttlMs: config.cacheTtlMs, tokens: context?.tokens, asked: flags.coldAsked, hasRelevo });
+    text = cold;
+  }
+  next.lastActivity = now;
+  next.coldAsked = Boolean(flags.coldAsked || cold); // solo Stop lo reinicia
+  await sessions.saveFlags(payload.session_id, next);
+  if (text) additionalContext("UserPromptSubmit", text);
+}
+
+// Stop: fin de turno = actividad; reinicia el periodo frío.
+async function onActivity(payload, sessions, now) {
+  const flags = await sessions.loadFlags(payload.session_id);
+  await sessions.saveFlags(payload.session_id, { ...flags, lastActivity: now, coldAsked: false });
 }
 
 // SessionStart (source "compact"): el límite de compactación ya está en el transcript. Se anota el último (preTokens,
@@ -289,7 +306,8 @@ try {
   if ([...(res.before?.events ?? []), ...res.events].some((e) => e.type === "run_end")) {
     launchTelemetryFlush({ config, script: fileURLToPath(new URL("./router.mjs", import.meta.url)) });
   }
-  if (payload.hook_event_name === "UserPromptSubmit") await onRelevoCheck(payload, sessions, flags);
+  if (payload.hook_event_name === "UserPromptSubmit") await onRelevoCheck(payload, sessions, flags, now);
+  if (payload.hook_event_name === "Stop") await onActivity(payload, sessions, now);
 } catch (e) {
   try {
     await mkdir(config.home, { recursive: true });

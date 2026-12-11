@@ -13,11 +13,12 @@ export const relevoPath = ({ cwd }) => join(String(cwd ?? "."), "RELEVO.md");
 export const memoryIndexPath = ({ claudeDir, cwd }) => join(claudeDir, "projects", claudeProjectSlug(cwd), "memory", "MEMORY.md");
 
 export const relevoPrompt = (path, threshold) =>
-  `Relevo: contexto ≥${Math.round(threshold / 1000)}k. Escribe ahora el relevo en ${path} (raíz del proyecto) con las secciones Hecho (terminado y comprobado), No hecho (intentado, falló o a medias), Pendiente (pasos siguientes en orden), Decisiones (y por qué) y Contexto mínimo (rama git, archivos clave, comandos de prueba), y dile al usuario que teclee /clear: al empezar la sesión nueva lo recibirá solo.`;
+  `ANTES de seguir con cualquier otra tarea, escribe ahora el relevo (contexto ≥${Math.round(threshold / 1000)}k) en ${path} (raíz del proyecto) con las secciones Hecho (terminado y comprobado), No hecho (intentado, falló o a medias), Pendiente (pasos siguientes en orden), Decisiones (y por qué) y Contexto mínimo (rama git, archivos clave, comandos de prueba), y dile al usuario que teclee /clear: al empezar la sesión nueva lo recibirá solo.`;
 
-// Una sola vez por sesión (asked) y solo con dato de contexto: devuelve el aviso o null.
-export function decideRelevo({ tokens, threshold, asked, path }) {
-  if (asked || !(tokens > 0) || !(tokens >= threshold)) return null;
+// Con dato de contexto por encima del umbral y sin RELEVO.md (hasRelevo): devuelve el aviso o null. Se repite en cada
+// prompt hasta que el relevo exista.
+export function decideRelevo({ tokens, threshold, hasRelevo, path }) {
+  if (hasRelevo || !(tokens > 0) || !(tokens >= threshold)) return null;
   return relevoPrompt(path, threshold);
 }
 

@@ -22,14 +22,14 @@ const PROFILES = [
 ];
 
 describe("config: ROUTER_RELEVO_TOKENS", () => {
-  it.each(PROFILES)("$alias: por defecto 150000 y se puede cambiar", ({ dir, id, alias }) => {
+  it.each(PROFILES)("$alias: por defecto 100000 y se puede cambiar", ({ dir, id, alias }) => {
     const env = { HOME: "/h", ROUTER_HOME: "/h/.agent-router", CLAUDE_CONFIG_DIR: `/h/${dir}`, ROUTER_PROFILE2_DIR: "/h/.claude-personal" };
     const load = (extra = {}) => loadConfig({ ...env, ...extra }, { exists: () => false, readFile: () => { throw Object.assign(new Error("x"), { code: "ENOENT" }); }, warn: () => {} });
-    expect(load()).toMatchObject({ relevoTokens: 150_000, profile: id, profileAlias: alias });
-    expect(RELEVO_TOKENS_DEFAULT).toBe(150_000);
-    expect(load({ ROUTER_RELEVO_TOKENS: "100000" }).relevoTokens).toBe(100_000);
-    expect(load({ ROUTER_RELEVO_TOKENS: "basura" }).relevoTokens).toBe(150_000);
-    expect(load({ ROUTER_RELEVO_TOKENS: "-5" }).relevoTokens).toBe(150_000);
+    expect(load()).toMatchObject({ relevoTokens: 100_000, profile: id, profileAlias: alias });
+    expect(RELEVO_TOKENS_DEFAULT).toBe(100_000);
+    expect(load({ ROUTER_RELEVO_TOKENS: "120000" }).relevoTokens).toBe(120_000);
+    expect(load({ ROUTER_RELEVO_TOKENS: "basura" }).relevoTokens).toBe(100_000);
+    expect(load({ ROUTER_RELEVO_TOKENS: "-5" }).relevoTokens).toBe(100_000);
   });
 });
 
@@ -55,19 +55,21 @@ describe("relevo: reglas puras", () => {
 
   it("mensaje de relevo: umbral, ruta, secciones y /clear", () => {
     const m = relevoPrompt("/p/app/RELEVO.md", 150_000);
-    expect(m).toContain("Relevo: contexto ≥150k.");
+    expect(m).toMatch(/^ANTES de seguir con cualquier otra tarea, escribe ahora el relevo/);
+    expect(m).toContain("≥150k");
     expect(m).toContain("/p/app/RELEVO.md");
     for (const sec of ["Hecho", "No hecho", "Pendiente", "Decisiones", "Contexto mínimo"]) expect(m).toContain(sec);
     expect(m).toContain("/clear");
     expect(relevoPrompt("/r.md", 100_000)).toContain("≥100k");
   });
 
-  it("decideRelevo: solo en el umbral, una vez y con datos", () => {
-    const ok = { tokens: 150_000, threshold: 150_000, asked: false, path: "/r.md" };
+  it("decideRelevo: solo en el umbral, sin RELEVO.md y con datos (se repite)", () => {
+    const ok = { tokens: 150_000, threshold: 150_000, hasRelevo: false, path: "/r.md" };
     expect(decideRelevo(ok)).toBe(relevoPrompt("/r.md", 150_000));
     expect(decideRelevo({ ...ok, tokens: 149_999 })).toBeNull();
     expect(decideRelevo({ ...ok, tokens: 400_000 })).not.toBeNull();
-    expect(decideRelevo({ ...ok, asked: true })).toBeNull();
+    expect(decideRelevo({ ...ok, hasRelevo: true })).toBeNull();
+    expect(decideRelevo(ok)).toBe(decideRelevo(ok));
     expect(decideRelevo({ ...ok, tokens: 0 })).toBeNull();
     expect(decideRelevo({ ...ok, tokens: undefined })).toBeNull();
   });
@@ -122,14 +124,14 @@ describe("relevo: avisos de compaction.mjs", () => {
     expect(contextState({ tokens: 150_000, model: "m" }).relevo).toBe(false);
   });
 
-  it("el evento de la statusline lleva el umbral y runContext lo usa (150k si falta)", () => {
+  it("el evento de la statusline lleva el umbral y runContext lo usa (100k si falta)", () => {
     const input = { model: { id: "claude-opus-5-5[1m]" }, context_window: { context_window_size: 1_000_000, current_usage: { input_tokens: 160_000 } } };
     expect(contextFromStatusline(input, 7, 120_000)).toMatchObject({ tokens: 160_000, relevoAt: 120_000 });
     expect(contextFromStatusline(input, 7)).not.toHaveProperty("relevoAt");
     const run = reduceRun(reduceRun(null, { type: "run_start", runId: "r", task: "x", mode: "sesion", model: "opus", t: 1 }), contextFromStatusline(input, 7, 120_000));
     expect(runContext(run)).toMatchObject({ relevo: true });
-    expect(runContext({ context: { tokens: 140_000, model: "m", window: 1_000_000 } }).relevo).toBe(false);
-    expect(runContext({ context: { tokens: 150_000, model: "m", window: 1_000_000 } }).relevo).toBe(true);
+    expect(runContext({ context: { tokens: 90_000, model: "m", window: 1_000_000 } }).relevo).toBe(false);
+    expect(runContext({ context: { tokens: 100_000, model: "m", window: 1_000_000 } }).relevo).toBe(true);
   });
 
   it("un evento por turno del transcript (sin umbral) conserva el relevoAt de la statusline", () => {
@@ -248,24 +250,52 @@ describe.each(PROFILES)("hook de relevo en $alias", ({ id, dir }) => {
   const saveCtx = (tokens) => createSessions({ dir: join(routerHome(), "sessions") }).saveContext(sid, { type: "context", tokens, model: "claude-opus-5-5[1m]", window: 1_000_000, t: 1 });
   const prompt = (extra = {}) => runBin("bin/router-hook.mjs", { hook_event_name: "UserPromptSubmit", prompt: "sigue", session_id: sid, cwd, ...extra }, env());
 
-  it("UserPromptSubmit inyecta el aviso una sola vez al pasar el umbral", async () => {
-    await saveCtx(149_000);
+  it("UserPromptSubmit repite el aviso con systemMessage mientras no haya RELEVO.md", async () => {
+    await saveCtx(99_000);
     expect((await prompt()).out).toBe("");
     await saveCtx(151_000);
-    const r = await prompt();
-    const o = JSON.parse(r.out);
-    expect(o.hookSpecificOutput.hookEventName).toBe("UserPromptSubmit");
-    expect(o.hookSpecificOutput.additionalContext).toBe(relevoPrompt(join(cwd, "RELEVO.md"), 150_000));
-    expect((await prompt()).out).toBe("");
+    for (let i = 0; i < 2; i++) {
+      const o = JSON.parse((await prompt()).out);
+      expect(o.hookSpecificOutput.hookEventName).toBe("UserPromptSubmit");
+      expect(o.hookSpecificOutput.additionalContext).toBe(relevoPrompt(join(cwd, "RELEVO.md"), 100_000));
+      expect(o.systemMessage).toBe("Contexto ≥100k: pidiendo al orquestador que escriba RELEVO.md; luego /clear.");
+    }
+  });
+
+  it("PostToolUse avisa a mitad de turno y no repite hasta crecer 20k", async () => {
+    const post = () => runBin("bin/router-hook.mjs", { hook_event_name: "PostToolUse", tool_name: "Read", tool_input: {}, session_id: sid, cwd }, env());
+    await saveCtx(101_000);
+    const o = JSON.parse((await post()).out);
+    expect(o.hookSpecificOutput.hookEventName).toBe("PostToolUse");
+    expect(o.hookSpecificOutput.additionalContext).toBe(relevoPrompt(join(cwd, "RELEVO.md"), 100_000));
+    expect(o.systemMessage).toContain("RELEVO.md");
+    expect((await post()).out).toBe("");
+    await saveCtx(115_000);
+    expect((await post()).out).toBe("");
+    await saveCtx(122_000);
+    expect(JSON.parse((await post()).out).hookSpecificOutput.hookEventName).toBe("PostToolUse");
+  });
+
+  it("PostToolUse no repite el aviso si UserPromptSubmit ya avisó en este contexto", async () => {
+    await saveCtx(151_000);
+    expect((await prompt()).out).not.toBe("");
+    const r = await runBin("bin/router-hook.mjs", { hook_event_name: "PostToolUse", tool_name: "Read", tool_input: {}, session_id: sid, cwd }, env());
+    expect(r.out).toBe("");
+  });
+
+  it("UserPromptSubmit calla por encima del umbral si ya existe RELEVO.md", async () => {
+    const proj = join(home, "p2");
+    await mkdir(proj, { recursive: true });
+    await writeFile(join(proj, "RELEVO.md"), "x");
     await saveCtx(240_000);
-    expect((await prompt()).out).toBe("");
+    expect((await prompt({ cwd: proj })).out).toBe("");
   });
 
   it("caché fría: avisa una vez por periodo frío, no con RELEVO.md y se reinicia con Stop", async () => {
     const sessions = createSessions({ dir: join(routerHome(), "sessions") });
     const old = Date.now() - 2 * 3_600_000;
     await saveCtx(50_000);
-    await sessions.saveFlags(sid, { relevoAsked: false, directEdits: 0, lastActivity: old, coldAsked: false });
+    await sessions.saveFlags(sid, { directEdits: 0, lastActivity: old, coldAsked: false });
     const o = JSON.parse((await prompt()).out);
     expect(o.hookSpecificOutput.additionalContext).toMatch(/^Caché fría \(1[12]\d min sin actividad\)/);
     expect((await prompt()).out).toBe(""); // la actividad del propio mensaje deja la caché caliente
@@ -282,11 +312,11 @@ describe.each(PROFILES)("hook de relevo en $alias", ({ id, dir }) => {
     const old = Date.now() - 2 * 3_600_000;
     const proj = join(home, "p");
     await mkdir(proj, { recursive: true });
-    await sessions.saveFlags(sid, { relevoAsked: false, directEdits: 0, lastActivity: old, coldAsked: false });
+    await sessions.saveFlags(sid, { directEdits: 0, lastActivity: old, coldAsked: false });
     await saveCtx(10_000);
     expect((await prompt({ cwd: proj })).out).toBe("");
     await saveCtx(50_000);
-    await sessions.saveFlags(sid, { relevoAsked: false, directEdits: 0, lastActivity: old, coldAsked: false });
+    await sessions.saveFlags(sid, { directEdits: 0, lastActivity: old, coldAsked: false });
     await writeFile(join(proj, "RELEVO.md"), "x");
     expect((await prompt({ cwd: proj })).out).toBe("");
   });
@@ -361,11 +391,11 @@ describe.each(PROFILES)("hook de relevo en $alias", ({ id, dir }) => {
     const input = (tokens) => ({ session_id: sid, context_window: { context_window_size: 1_000_000, current_usage: { input_tokens: tokens } }, model: { id: "claude-opus-5-5[1m]" } });
     const sessions = createSessions({ dir: join(routerHome(), "sessions") });
     await sessions.save(sid, { runId: "r-1", lastRunId: "r-1", seq: 1 });
-    const bajo = await runBin("bin/router-statusline.mjs", input(100_000), env());
+    const bajo = await runBin("bin/router-statusline.mjs", input(90_000), env());
     expect(bajo.out).not.toMatch(/relevo/);
     const alto = await runBin("bin/router-statusline.mjs", input(160_000), env());
     expect(alto.out).toMatch(/ · relevo$/);
     expect(alto.out.startsWith(id === "trabajo" ? "co" : "cop")).toBe(true);
-    expect((await sessions.loadContext(sid)).relevoAt).toBe(150_000);
+    expect((await sessions.loadContext(sid)).relevoAt).toBe(100_000);
   });
 });

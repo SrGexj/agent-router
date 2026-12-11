@@ -28,8 +28,8 @@ export function createSessions({ dir }) {
     async saveQuota(id, quota) { return writeJson(`${checkId(id)}.quota.json`, quota); },
     async loadContext(id) { return readJson(`${checkId(id)}.context.json`, null); },
     async saveContext(id, ctx) { return writeJson(`${checkId(id)}.context.json`, ctx); },
-    // Marcas que sobreviven a las ejecuciones (cada mensaje abre una): aviso de relevo ya dado, última actividad (lastActivity) con su aviso de caché fría (coldAsked) y ediciones directas del orquestador.
-    async loadFlags(id) { return readJson(`${checkId(id)}.flags.json`, { relevoAsked: false, directEdits: 0, lastActivity: 0, coldAsked: false }); },
+    // Marcas que sobreviven a las ejecuciones (cada mensaje abre una): contexto del último aviso de relevo (relevoWarnedAt), última actividad (lastActivity) con su aviso de caché fría (coldAsked) y ediciones directas del orquestador.
+    async loadFlags(id) { return readJson(`${checkId(id)}.flags.json`, { relevoWarnedAt: 0, directEdits: 0, lastActivity: 0, coldAsked: false }); },
     async saveFlags(id, flags) { return writeJson(`${checkId(id)}.flags.json`, flags); }
   };
 }

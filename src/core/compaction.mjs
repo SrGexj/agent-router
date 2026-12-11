@@ -11,7 +11,7 @@ export const WINDOW_1M = 1_000_000;
 // Ventana a la que compactan solas las sesiones co/cop (autoCompactWindow de buildCoSettings): el aviso se mide contra ella.
 export const CO_AUTOCOMPACT_WINDOW = 250_000;
 // Contexto (tokens) a partir del cual toca relevo de conversación: ROUTER_RELEVO_TOKENS lo cambia (config.relevoTokens).
-export const RELEVO_TOKENS_DEFAULT = 150_000;
+export const RELEVO_TOKENS_DEFAULT = 100_000;
 // Tokens de salida que se estiman por carácter del resumen (el resumen real lleva además un bloque de análisis que se descarta).
 const CHARS_PER_TOKEN = 3;
 

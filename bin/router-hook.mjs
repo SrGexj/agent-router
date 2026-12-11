@@ -135,7 +135,7 @@ async function onSessionStartCompact(payload, now) {
   } catch { /* limpieza best effort */ }
 }
 
-const additionalContext = (hookEventName, text) => process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName, additionalContext: text } }));
+const additionalContext = (hookEventName, text, systemMessage) => process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName, additionalContext: text }, ...(systemMessage ? { systemMessage } : {}) }));
 
 // Subagentes aún vivos del mismo cwd y perfil: lee los runs recientes (más nuevo primero) hasta salir de la ventana.
 async function recentRunningSubagents(store, cwd, now) {
@@ -162,25 +162,41 @@ async function onSessionClearOrStartup(payload, store, now) {
   if (text) additionalContext("SessionStart", text);
 }
 
-// UserPromptSubmit: una vez por sesión, al pasar el umbral de contexto (dato de la statusline), pide el relevo.
+// UserPromptSubmit: al pasar el umbral de contexto (dato de la statusline) y mientras no exista RELEVO.md, pide el relevo
+// en cada mensaje y avisa al usuario con systemMessage.
 // Si no, y la caché de prompt está fría (más de cacheTtlMs desde la última actividad), pide guardar el estado.
 // Solo un aviso por mensaje (un único JSON en stdout). Anota además la actividad para el siguiente.
+const relevoSystemMessage = () => `Contexto ≥${Math.round(config.relevoTokens / 1000)}k: pidiendo al orquestador que escriba RELEVO.md; luego /clear.`;
 async function onRelevoCheck(payload, sessions, flags, now) {
   const context = await sessions.loadContext(payload.session_id);
   const path = relevoPath({ cwd: payload.cwd });
   const next = { ...flags };
-  let text = flags.relevoAsked ? null : decideRelevo({ tokens: context?.tokens, threshold: config.relevoTokens, asked: false, path });
-  if (text) next.relevoAsked = true;
+  const hasRelevo = await stat(path).then(() => true, () => false);
+  let text = decideRelevo({ tokens: context?.tokens, threshold: config.relevoTokens, hasRelevo, path });
+  const relevo = Boolean(text);
+  if (relevo) next.relevoWarnedAt = context.tokens;
   let cold = null;
   if (!text) {
-    const hasRelevo = await stat(path).then(() => true, () => false);
     cold = decideCacheFria({ lastActivity: flags.lastActivity, now, ttlMs: config.cacheTtlMs, tokens: context?.tokens, asked: flags.coldAsked, hasRelevo });
     text = cold;
   }
   next.lastActivity = now;
   next.coldAsked = Boolean(flags.coldAsked || cold); // solo Stop lo reinicia
   await sessions.saveFlags(payload.session_id, next);
-  if (text) additionalContext("UserPromptSubmit", text);
+  if (text) additionalContext("UserPromptSubmit", text, relevo ? relevoSystemMessage() : undefined);
+}
+
+// PostToolUse: mismo aviso de relevo a mitad de turno; solo si el contexto ha crecido RELEVO_REWARN_TOKENS desde el último aviso.
+const RELEVO_REWARN_TOKENS = 20_000;
+async function onRelevoMidTurn(payload, sessions, flags) {
+  const context = await sessions.loadContext(payload.session_id);
+  if (flags.relevoWarnedAt > 0 && !(context?.tokens >= flags.relevoWarnedAt + RELEVO_REWARN_TOKENS)) return;
+  const path = relevoPath({ cwd: payload.cwd });
+  const hasRelevo = await stat(path).then(() => true, () => false);
+  const text = decideRelevo({ tokens: context?.tokens, threshold: config.relevoTokens, hasRelevo, path });
+  if (!text) return;
+  await sessions.saveFlags(payload.session_id, { ...flags, relevoWarnedAt: context.tokens });
+  additionalContext("PostToolUse", text, relevoSystemMessage());
 }
 
 // Stop: fin de turno = actividad; reinicia el periodo frío.
@@ -254,7 +270,7 @@ try {
   // Última cuota que vio la statusline en esta sesión (la deja en <sesión>.quota.json); sin ella, null.
   const ctx = { profile: config.profile, quota: await sessions.loadQuota(payload.session_id) };
   // Flags de la sesión (ediciones directas, relevo ya avisado): solo se leen en los dos eventos que los usan.
-  const useFlags = payload.hook_event_name === "UserPromptSubmit" || isDirectEdit(payload);
+  const useFlags = payload.hook_event_name === "UserPromptSubmit" || payload.hook_event_name === "PostToolUse" || isDirectEdit(payload);
   const flags = useFlags ? await sessions.loadFlags(payload.session_id) : null;
   if (flags) ctx.directEdits = flags.directEdits ?? 0;
   if (isDirectEdit(payload)) {
@@ -307,6 +323,7 @@ try {
     launchTelemetryFlush({ config, script: fileURLToPath(new URL("./router.mjs", import.meta.url)) });
   }
   if (payload.hook_event_name === "UserPromptSubmit") await onRelevoCheck(payload, sessions, flags, now);
+  if (payload.hook_event_name === "PostToolUse") await onRelevoMidTurn(payload, sessions, flags);
   if (payload.hook_event_name === "Stop") await onActivity(payload, sessions, now);
 } catch (e) {
   try {
